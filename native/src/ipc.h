@@ -87,11 +87,10 @@ enum class OpcodeController : uint8_t
     WindowRemoveDomainToProxy = 55,
     WindowGetZoom = 56,
     WindowBridgeRpc = 57,
-    WindowSetDraggableRegions = 58,
-    WindowSetCaptionButtonRegions = 59,
     GetRuntimeInfo = 60,
     WindowSetNextDragFiles = 61,
     WindowBrowserCommand = 62,
+    WindowSetClickThrough = 63,
     Debug = 250
 };
 
@@ -196,6 +195,8 @@ typedef struct _IPCWindowCreate
     uint32_t modifyTimeoutMs = 0;
     ModifyTimeoutPolicy modifyTimeoutPolicy = ModifyTimeoutPolicy::Continue;
     uint32_t proxyOpenTimeoutMs = 0;
+    bool transparent = false;
+    bool captionButtonsEnabled = false;
 } IPCWindowCreate;
 
 class IPC
@@ -292,6 +293,7 @@ private:
 void CloseEverything();
 void HandleWindowCreate(PacketReader& reader, ipc::Reply reply);
 ipc::StatusCode HandleWindowMaximize(PacketReader& reader, PacketWriter& writer);
+ipc::StatusCode HandleWindowSetClickThrough(PacketReader& reader, PacketWriter& writer);
 ipc::StatusCode HandleWindowMinimize(PacketReader& reader, PacketWriter& writer);
 ipc::StatusCode HandleWindowRestore(PacketReader& reader, PacketWriter& writer);
 ipc::StatusCode HandleWindowShow(PacketReader& reader, PacketWriter& writer);
@@ -323,9 +325,7 @@ ipc::StatusCode HandleAddUrlToModify(PacketReader& reader, PacketWriter& writer)
 ipc::StatusCode HandleRemoveUrlToModify(PacketReader& reader, PacketWriter& writer);
 ipc::StatusCode HandleWindowGetSize(PacketReader& reader, PacketWriter& writer);
 ipc::StatusCode HandleWindowSetSize(PacketReader& reader, PacketWriter& writer);
-ipc::StatusCode HandleWindowSetCaptionButtonRegions(PacketReader& reader, PacketWriter& writer);
 ipc::StatusCode HandleWindowSetNextDragFiles(PacketReader& reader, PacketWriter& writer);
-ipc::StatusCode HandleWindowSetDraggableRegions(PacketReader& reader, PacketWriter& writer);
 ipc::StatusCode HandleAddDevToolsEventMethod(PacketReader& reader, PacketWriter& writer);
 ipc::StatusCode HandleRemoveDevToolsEventMethod(PacketReader& reader, PacketWriter& writer);
 ipc::StatusCode HandleWindowSetZoom(PacketReader& reader, PacketWriter& writer);

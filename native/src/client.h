@@ -119,8 +119,6 @@ public:
     void SetProxyRequests(bool proxyRequests);
     void CopyPopupRouting(Client& popup);
     void SetModifyRequests(bool modifyRequests, bool modifyRequestBody);
-    ipc::StatusCode SetDraggableRegions(CefRefPtr<CefBrowser> browser, const std::optional<std::vector<CefDraggableRegion>>& regions);
-    ipc::StatusCode SetCaptionButtonRegions(CefRefPtr<CefBrowser> browser, const std::array<CefRect, 3>& regions);
     void ApplyDraggableRegions(CefRefPtr<CefBrowser> browser);
     std::vector<CefDraggableRegion> GetWindowDraggableRegions(CefRefPtr<CefBrowser> browser);
 
@@ -145,6 +143,7 @@ private:
     void FailAllBridgeRpcCalls(const std::string& error);
     void CancelHostCalls();
     void CancelPendingModifies();
+    void HandleCaptionMessage(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefListValue> args);
     void ClearCssDraggableRegions(CefRefPtr<CefBrowser> browser);
 
     CefRefPtr<BrowserFeatures> _features = new BrowserFeatures();
@@ -152,7 +151,7 @@ private:
     uint32_t _fullscreenTransitions = 0;
     std::vector<CefString> _nextDragFiles;
     std::vector<CefDraggableRegion> _cssDraggableRegions;
-    std::optional<std::vector<CefDraggableRegion>> _draggableRegionsOverride;
+    std::array<CefRect, 3> _captionButtons{};
 
     std::map<int32_t, std::function<void(bool, std::string)>> _devToolsMethodCallbacks;
     int _primaryIdentifier = 0;

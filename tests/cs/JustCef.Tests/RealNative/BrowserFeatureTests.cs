@@ -29,8 +29,14 @@ public class BrowserFeatureTests
     public Task CustomSchemePopupsAreTrackedAndInheritResourceHandlers() => TestUtil.RunScenario(async () =>
     {
         await using var harness = await RealNativeHarness.StartAsync(p => p.CustomSchemes = new[] { "app" });
-        var window = await harness.Process.CreateWindowAsync("app://host/index", 320, 240, requestProxy: (_, request) =>
-            Task.FromResult<IPCResponse?>(RealNativeHarness.Html(request.Url.Contains("popup") ? "<!doctype html><title>popup</title>" : "<!doctype html><title>host</title>")));
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions
+        {
+            Url = "app://host/index",
+            MinimumWidth = 320,
+            MinimumHeight = 240,
+            RequestProxy = (_, request) =>
+                Task.FromResult<IPCResponse?>(RealNativeHarness.Html(request.Url.Contains("popup") ? "<!doctype html><title>popup</title>" : "<!doctype html><title>host</title>")),
+        });
         await window.WaitUntilLoadedAsync();
         var created = new TaskCompletionSource<JustCefWindow>(TaskCreationOptions.RunContinuationsAsynchronously);
         window.OnPopupCreated += p => created.TrySetResult(p);

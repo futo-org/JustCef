@@ -1,8 +1,8 @@
 diff --git a/BUILD.gn b/BUILD.gn
-index 92c540976cbcff3784eca9f11a35b87e98dc1428..4a461db9928fa2553f144d5164a720ea04e79f82 100644
+index 2018b0d..97d4059 100644
 --- a/BUILD.gn
 +++ b/BUILD.gn
-@@ -1072,12 +1072,14 @@ source_set("libcef_static") {
+@@ -1111,13 +1111,15 @@ source_set("libcef_static") {
        "libcef/browser/osr/browser_platform_delegate_osr_linux.h",
        "libcef/browser/printing/print_dialog_linux.cc",
        "libcef/browser/printing/print_dialog_linux.h",
@@ -13,6 +13,7 @@ index 92c540976cbcff3784eca9f11a35b87e98dc1428..4a461db9928fa2553f144d5164a720ea
 
      deps += [
        "//third_party/fontconfig",
+       "//ui/events/keycodes:xkb",
 +      "//ui/linux:linux_ui",
      ]
 

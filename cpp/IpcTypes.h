@@ -19,6 +19,13 @@ namespace justcef
 
 class JustCefWindow;
 
+enum class ClickThroughMode : std::uint8_t
+{
+    Off = 0,
+    Window = 1,
+    Content = 2
+};
+
 enum class RuntimeOperatingSystem : std::uint8_t
 {
     Unknown = 0,
@@ -38,6 +45,7 @@ struct RuntimeInfo
 {
     RuntimeOperatingSystem operating_system = RuntimeOperatingSystem::Unknown;
     std::optional<LinuxWindowingBackend> linux_windowing_backend;
+    bool transparency_supported = false;
 };
 
 struct CaseInsensitiveLess
@@ -145,31 +153,6 @@ struct Size
 {
     int width = 0;
     int height = 0;
-};
-
-struct DraggableRegion
-{
-    int x = 0;
-    int y = 0;
-    int width = 0;
-    int height = 0;
-    bool draggable = true;
-};
-
-enum class CaptionButton : std::uint8_t
-{
-    Minimize = 1,
-    Maximize = 2,
-    Close = 3
-};
-
-struct CaptionButtonRegion
-{
-    int x = 0;
-    int y = 0;
-    int width = 0;
-    int height = 0;
-    CaptionButton button = CaptionButton::Maximize;
 };
 
 struct FileFilter

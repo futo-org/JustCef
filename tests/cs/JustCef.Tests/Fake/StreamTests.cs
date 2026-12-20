@@ -12,7 +12,11 @@ public class StreamTests
 
     private static async Task<JustCefWindow> CreateProxyWindow(FakeNativeHarness harness, Func<IPCRequest, IPCResponse?> respond)
     {
-        return await harness.Process.CreateWindowAsync("", 0, 0, proxyRequests: true, requestProxy: (_, request) => Task.FromResult(respond(request)));
+        return await harness.Process.CreateWindowAsync(new WindowCreateOptions
+        {
+            ProxyRequests = true,
+            RequestProxy = (_, request) => Task.FromResult(respond(request)),
+        });
     }
 
     [Fact]

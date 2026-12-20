@@ -41,8 +41,8 @@ def packet(typ, op, rid, body=b""):
     return struct.pack("<IIBB", 10 + len(body) - 4, rid, typ, op) + bytes(body)
 
 
-C = dict(Ping=0, Print=1, Echo=2, WindowCreate=3, LoadUrl=6, GetSize=50, GetZoom=56, Close=22, ExecuteDevTools=42, BridgeRpc=57, SetDraggableRegions=58, SetCaptionButtonRegions=59, GetRuntimeInfo=60, SetNextDragFiles=61, BrowserCommand=62,
-         SetModify=34, AddUrlToModify=48, Debug=250)
+C = dict(Ping=0, Print=1, Echo=2, WindowCreate=3, LoadUrl=6, GetSize=50, GetZoom=56, Close=22, ExecuteDevTools=42, BridgeRpc=57, GetRuntimeInfo=60, SetNextDragFiles=61, BrowserCommand=62, SetClickThrough=63,
+         SetPosition=15, WindowShow=20, WindowHide=21, SetModify=34, SetTitle=44, AddUrlToModify=48, Debug=250)
 CN = dict(Exit=0, StreamData=1, StreamEnd=2, StreamError=3)
 N = {0: "Ready", 1: "Exit", 2: "WindowOpened", 3: "WindowClosed", 5: "WindowFocused", 6: "WindowUnfocused", 12: "Fullscreen", 13: "FrameLoadStart",
      14: "FrameLoadEnd", 15: "FrameLoadError", 16: "DevToolsEvent", 17: "LoadingState", 18: "StreamCredit", 19: "StreamCancel", 20: "WidevineStatus", 21: "PopupCreated", 22: "DownloadUpdated", 250: "Debug"}
@@ -220,13 +220,16 @@ class Ctl:
                 return Rd(body)
         raise TimeoutError(f"no {name}; saw {seen[-20:]}")
 
-    def create(self, url, proxy=False, bridge=True, modify=False, modify_body=False, shown=True, views=False, modify_timeout=0, policy=0, proxy_timeout=0, frameless=False, resizable=True):
+    def create(self, url, proxy=False, bridge=True, modify=False, modify_body=False, shown=True, views=False, modify_timeout=0, policy=0, proxy_timeout=0, frameless=False, resizable=True, transparent=False, captions=False):
+        if transparent and not frameless:
+            raise ValueError("Transparent windows must be frameless.")
         w = W()
         for v in [resizable, frameless, False, True, shown, True, True, modify, modify_body, proxy, True, bridge]:
             w.b1(v)
         for v in [800, 600, 900, 700]:
             w.i32(v)
-        w.s(url).s(None).s(None).s(None).b1(views).u32(modify_timeout).u8(policy).u32(proxy_timeout)
+        w.s(url).s(None).s(None).s(None).b1(views).u32(modify_timeout).u8(policy).u32(proxy_timeout).b1(transparent)
+        if captions: w.b1(True)
         st, payload = self.result(self.call(C["WindowCreate"], w.b))
         assert st == OK, (st, payload)
         return Rd(payload).i32()

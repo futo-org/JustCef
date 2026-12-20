@@ -15,6 +15,44 @@ COPY = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(COPY)
 
 
+class DecoderPatchTests(unittest.TestCase):
+    def test_build_requires_staged_and_applied_decoder_patch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            src = Path(directory)
+            cef = src / "cef"
+            staged = src / "staged"
+            staged.mkdir()
+            inner = cef / "patch/patches/justcef_h264_sei_recovery.patch"
+            inner.parent.mkdir(parents=True)
+            for repo in (src, cef):
+                subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            command = [sys.executable, str(ROOT / "cef/patches/apply_cef_patches.py"),
+                       "--cef-dir", str(cef), "--patch-dir", str(staged), "--verify-decoder"]
+
+            def verify(success):
+                result = subprocess.run(command, capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+
+            outer = staged / "0010-h264-sei-recovery.patch"
+            shutil.copyfile(ROOT / "cef/patches/cef" / outer.name, outer)
+            verify(False)
+            inner.write_bytes(b"--- decoder.c\r\n+++ decoder.c\r\n@@ -1 +1 @@\r\n-old\r\n+fixed\r\n")
+            verify(False)
+            ffmpeg = src / "third_party/ffmpeg"
+            ffmpeg.mkdir(parents=True)
+            decoder = ffmpeg / "decoder.c"
+            decoder.write_bytes(b"old\n")
+            verify(False)
+            subprocess.run(["git", "init", "-q"], cwd=ffmpeg, check=True)
+            decoder.write_bytes(b"fixed\n")
+            verify(True)
+            self.assertEqual(decoder.read_bytes(), b"fixed\n")
+            decoder.write_bytes(b"fixed\r\n")
+            verify(True)
+            outer.unlink()
+            verify(False)
+
+
 class DistributionCopyTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="cef copies ")
@@ -118,6 +156,9 @@ parser.add_argument("--download-dir", type=Path)
 args, rest = parser.parse_known_args()
 assert "--force-distrib" in rest
 arch = "arm64" if "--arm64-build" in rest else "x64"
+if os.environ["TEST_PLATFORM"] == "macos":
+    flag = "CEF_ENABLE_ARM64" if arch == "arm64" else "CEF_ENABLE_AMD64"
+    assert os.environ.get(flag) == "1", flag
 with open(os.environ["TEST_CALLS"], "a") as log:
     log.write(arch + "\n")
 source = args.download_dir / "chromium/src/cef"
@@ -235,6 +276,8 @@ set "ARGS=%*"
 set "ARCH=x64"
 if not "!ARGS:--arm64-build=!"=="!ARGS!" set "ARCH=arm64"
 if "%~nx1"=="copy_distrib.py" goto preserve
+if "!ARCH!"=="x64" if not "!CEF_ENABLE_AMD64!"=="1" exit /b 31
+if "!ARCH!"=="arm64" if not "!CEF_ENABLE_ARM64!"=="1" exit /b 32
 set "SUFFIX=windows64"
 if "!ARCH!"=="arm64" set "SUFFIX=windowsarm64"
 echo build !ARCH!>>"%TEST_LOG%"

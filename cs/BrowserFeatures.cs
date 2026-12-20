@@ -13,6 +13,10 @@ public sealed record BrowserFeatureRequest(string Kind, JsonElement Detail, int 
 public sealed record BrowserDecision(bool Allow = false, bool Remember = false, string? Path = null, bool ShowDialog = false);
 [Flags]
 public enum MediaPermission { Microphone = 1, Camera = 2, Both = 3 }
+public enum DownloadAction { Pause, Resume, Cancel }
+public sealed record DownloadUpdate(uint Id, string Url = "", string Path = "", long ReceivedBytes = 0, long TotalBytes = 0,
+    int Percent = -1, bool Complete = false, bool Canceled = false, bool InProgress = false, bool Interrupted = false,
+    int InterruptReason = 0, bool Paused = false);
 public enum PermissionSetting { Default = 0, Allow = 1, Block = 2, Ask = 3 }
 public sealed record MediaPermissionSettings(PermissionSetting Microphone, PermissionSetting Camera);
 public sealed record ScreenshotOptions(bool FullPage = false, string Format = "png", int Quality = 90);
@@ -25,7 +29,7 @@ public partial class JustCefBrowser
 {
     private static readonly JsonSerializerOptions FeatureJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private Func<BrowserFeatureRequest, CancellationToken, Task<BrowserDecision?>>? _browserRequestHandler;
-    public event Action<JsonElement>? OnDownloadUpdated;
+    public event Action<DownloadUpdate>? OnDownloadUpdated;
 
     /// <summary>Return null to let the authorized host element respond. Unanswered decisions expire after 60 seconds.</summary>
     public void SetBrowserRequestHandler(Func<BrowserFeatureRequest, CancellationToken, Task<BrowserDecision?>>? handler)
@@ -33,8 +37,7 @@ public partial class JustCefBrowser
 
     internal void InvokeDownloadUpdated(string json)
     {
-        using var document = JsonDocument.Parse(json);
-        var detail = document.RootElement.Clone();
+        var detail = JsonSerializer.Deserialize<DownloadUpdate>(json, FeatureJson) ?? throw new JsonException("Missing download update.");
         _process.PostEvent(() => OnDownloadUpdated?.Invoke(detail));
     }
 
@@ -67,10 +70,10 @@ public partial class JustCefBrowser
         => _ = await FeatureCommandAsync("print", new { }, cancellationToken).ConfigureAwait(false);
     public async Task StartDownloadAsync(string url, CancellationToken cancellationToken = default)
         => _ = await FeatureCommandAsync("download", new { url }, cancellationToken).ConfigureAwait(false);
-    public async Task ControlDownloadAsync(uint id, string action, CancellationToken cancellationToken = default)
+    public async Task ControlDownloadAsync(uint id, DownloadAction action, CancellationToken cancellationToken = default)
     {
-        if (action is not ("pause" or "resume" or "cancel")) throw new ArgumentException("Expected pause, resume, or cancel.", nameof(action));
-        _ = await FeatureCommandAsync("downloadControl", new { id, action }, cancellationToken).ConfigureAwait(false);
+        if (!Enum.IsDefined(action)) throw new ArgumentOutOfRangeException(nameof(action));
+        _ = await FeatureCommandAsync("downloadControl", new { id, action = action.ToString().ToLowerInvariant() }, cancellationToken).ConfigureAwait(false);
     }
     public async Task<MediaPermissionSettings> GetMediaPermissionsAsync(string origin, CancellationToken cancellationToken = default, string? topLevelOrigin = null)
         => JsonSerializer.Deserialize<MediaPermissionSettings>(await FeatureCommandAsync("permission", new { origin, topLevelOrigin = topLevelOrigin ?? origin }, cancellationToken).ConfigureAwait(false), FeatureJson)!;

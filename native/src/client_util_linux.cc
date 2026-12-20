@@ -7,12 +7,14 @@
 #include <X11/Xutil.h>
 #endif
 
+#include <cmath>
 #include <string>
 /*#include <gtk/gtk.h>
 #include <gdk/gdkx.h>*/
 #include <fstream>
 
 #include "include/base/cef_logging.h"
+#include "include/cef_app.h"
 #include "include/cef_browser.h"
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -20,13 +22,26 @@
 
 namespace shared
 {
+#if defined(CEF_X11)
+namespace
+{
+::Display* X11Display()
+{
+    if (CefGetLinuxWindowingBackend() != CEF_LINUX_WINDOWING_BACKEND_X11)
+        return nullptr;
+    return cef_get_xdisplay();
+}
+}
+#endif
+
 void PlatformTitleChange(CefRefPtr<CefBrowser> browser, const std::string& title)
 {
     std::string titleStr(title);
 
 #if defined(CEF_X11)
-    ::Display* display = cef_get_xdisplay();
-    DCHECK(display);
+    ::Display* display = X11Display();
+    if (!display)
+        return;
 
     ::Window window = browser->GetHost()->GetWindowHandle();
     if (window == kNullWindowHandle)
@@ -49,6 +64,10 @@ void PlatformTitleChange(CefRefPtr<CefBrowser> browser, const std::string& title
 
 void PlatformIconChange(CefRefPtr<CefBrowser> browser, const std::string& iconPath)
 {
+#if defined(CEF_X11)
+    if (!X11Display())
+        return;
+#endif
     int width, height, channels;
     unsigned char* image = stbi_load(iconPath.c_str(), &width, &height, &channels, 4);
     if (!image)
@@ -130,8 +149,9 @@ void PlatformIconChange(CefRefPtr<CefBrowser> browser, const std::string& iconPa
 bool PlatformGetFullscreen(CefRefPtr<CefBrowser> browser)
 {
 #if defined(CEF_X11)
-    ::Display* display = cef_get_xdisplay();
-    DCHECK(display);
+    ::Display* display = X11Display();
+    if (!display)
+        return false;
 
     ::Window window = browser->GetHost()->GetWindowHandle();
     if (window == kNullWindowHandle)
@@ -171,8 +191,9 @@ bool PlatformGetFullscreen(CefRefPtr<CefBrowser> browser)
 void PlatformSetMinimumWindowSize(CefRefPtr<CefBrowser> browser, int minWidth, int minHeight)
 {
 #if defined(CEF_X11)
-    ::Display* display = cef_get_xdisplay();
-    DCHECK(display);
+    ::Display* display = X11Display();
+    if (!display)
+        return;
 
     ::Window window = browser->GetHost()->GetWindowHandle();
     if (window == kNullWindowHandle)
@@ -192,8 +213,9 @@ void PlatformSetMinimumWindowSize(CefRefPtr<CefBrowser> browser, int minWidth, i
 void PlatformSetFrameless(CefRefPtr<CefBrowser> browser, bool frameless)
 {
 #if defined(CEF_X11)
-    ::Display* display = cef_get_xdisplay();
-    DCHECK(display);
+    ::Display* display = X11Display();
+    if (!display)
+        return;
 
     ::Window window = browser->GetHost()->GetWindowHandle();
     if (window == kNullWindowHandle)
@@ -225,8 +247,9 @@ void PlatformSetFrameless(CefRefPtr<CefBrowser> browser, bool frameless)
 void PlatformSetResizable(CefRefPtr<CefBrowser> browser, bool resizable)
 {
 #if defined(CEF_X11)
-    ::Display* display = cef_get_xdisplay();
-    DCHECK(display);
+    ::Display* display = X11Display();
+    if (!display)
+        return;
 
     ::Window window = browser->GetHost()->GetWindowHandle();
     if (window == kNullWindowHandle)
@@ -254,8 +277,9 @@ void PlatformSetResizable(CefRefPtr<CefBrowser> browser, bool resizable)
 void PlatformSetFullscreen(CefRefPtr<CefBrowser> browser, bool fullscreen)
 {
 #if defined(CEF_X11)
-    ::Display* display = cef_get_xdisplay();
-    DCHECK(display);
+    ::Display* display = X11Display();
+    if (!display)
+        return;
 
     ::Window window = browser->GetHost()->GetWindowHandle();
     if (window == kNullWindowHandle)
@@ -284,8 +308,9 @@ void PlatformSetFullscreen(CefRefPtr<CefBrowser> browser, bool fullscreen)
 void PlatformMaximize(CefRefPtr<CefBrowser> browser)
 {
 #if defined(CEF_X11)
-    ::Display* display = cef_get_xdisplay();
-    DCHECK(display);
+    ::Display* display = X11Display();
+    if (!display)
+        return;
 
     ::Window window = browser->GetHost()->GetWindowHandle();
     if (window == kNullWindowHandle)
@@ -316,8 +341,9 @@ void PlatformMaximize(CefRefPtr<CefBrowser> browser)
 void PlatformMinimize(CefRefPtr<CefBrowser> browser)
 {
 #if defined(CEF_X11)
-    ::Display* display = cef_get_xdisplay();
-    DCHECK(display);
+    ::Display* display = X11Display();
+    if (!display)
+        return;
 
     ::Window window = browser->GetHost()->GetWindowHandle();
     if (window == kNullWindowHandle)
@@ -331,8 +357,9 @@ void PlatformMinimize(CefRefPtr<CefBrowser> browser)
 void PlatformRestore(CefRefPtr<CefBrowser> browser)
 {
 #if defined(CEF_X11)
-    ::Display* display = cef_get_xdisplay();
-    DCHECK(display);
+    ::Display* display = X11Display();
+    if (!display)
+        return;
 
     ::Window window = browser->GetHost()->GetWindowHandle();
     if (window == kNullWindowHandle)
@@ -346,8 +373,9 @@ void PlatformRestore(CefRefPtr<CefBrowser> browser)
 void PlatformShow(CefRefPtr<CefBrowser> browser)
 {
 #if defined(CEF_X11)
-    ::Display* display = cef_get_xdisplay();
-    DCHECK(display);
+    ::Display* display = X11Display();
+    if (!display)
+        return;
 
     ::Window window = browser->GetHost()->GetWindowHandle();
     if (window == kNullWindowHandle)
@@ -361,8 +389,9 @@ void PlatformShow(CefRefPtr<CefBrowser> browser)
 void PlatformHide(CefRefPtr<CefBrowser> browser)
 {
 #if defined(CEF_X11)
-    ::Display* display = cef_get_xdisplay();
-    DCHECK(display);
+    ::Display* display = X11Display();
+    if (!display)
+        return;
 
     ::Window window = browser->GetHost()->GetWindowHandle();
     if (window == kNullWindowHandle)
@@ -376,8 +405,9 @@ void PlatformHide(CefRefPtr<CefBrowser> browser)
 void PlatformActivate(CefRefPtr<CefBrowser> browser)
 {
 #if defined(CEF_X11)
-    ::Display* display = cef_get_xdisplay();
-    DCHECK(display);
+    ::Display* display = X11Display();
+    if (!display)
+        return;
 
     ::Window window = browser->GetHost()->GetWindowHandle();
     if (window == kNullWindowHandle)
@@ -406,8 +436,9 @@ void PlatformActivate(CefRefPtr<CefBrowser> browser)
 void PlatformBringToTop(CefRefPtr<CefBrowser> browser)
 {
 #if defined(CEF_X11)
-    ::Display* display = cef_get_xdisplay();
-    DCHECK(display);
+    ::Display* display = X11Display();
+    if (!display)
+        return;
 
     ::Window window = browser->GetHost()->GetWindowHandle();
     if (window == kNullWindowHandle)
@@ -421,8 +452,9 @@ void PlatformBringToTop(CefRefPtr<CefBrowser> browser)
 void PlatformSetAlwaysOnTop(CefRefPtr<CefBrowser> browser, bool alwaysOnTop)
 {
 #if defined(CEF_X11)
-    ::Display* display = cef_get_xdisplay();
-    DCHECK(display);
+    ::Display* display = X11Display();
+    if (!display)
+        return;
 
     ::Window window = browser->GetHost()->GetWindowHandle();
     if (window == kNullWindowHandle)
@@ -452,8 +484,9 @@ void PlatformSetAlwaysOnTop(CefRefPtr<CefBrowser> browser, bool alwaysOnTop)
 CefSize PlatformGetWindowSize(CefRefPtr<CefBrowser> browser)
 {
 #if defined(CEF_X11)
-    ::Display* display = cef_get_xdisplay();
-    DCHECK(display);
+    ::Display* display = X11Display();
+    if (!display)
+        return CefSize();
 
     ::Window window = browser->GetHost()->GetWindowHandle();
     if (window == kNullWindowHandle)
@@ -473,8 +506,9 @@ CefSize PlatformGetWindowSize(CefRefPtr<CefBrowser> browser)
 void PlatformCenterWindow(CefRefPtr<CefBrowser> browser, const CefSize& size)
 {
 #if defined(CEF_X11)
-    ::Display* display = cef_get_xdisplay();
-    DCHECK(display);
+    ::Display* display = X11Display();
+    if (!display)
+        return;
 
     ::Window window = browser->GetHost()->GetWindowHandle();
     if (window == kNullWindowHandle)
@@ -495,8 +529,9 @@ void PlatformCenterWindow(CefRefPtr<CefBrowser> browser, const CefSize& size)
 void PlatformSetWindowSize(CefRefPtr<CefBrowser> browser, const CefSize& size)
 {
 #if defined(CEF_X11)
-    ::Display* display = cef_get_xdisplay();
-    DCHECK(display);
+    ::Display* display = X11Display();
+    if (!display)
+        return;
 
     ::Window window = browser->GetHost()->GetWindowHandle();
     if (window == kNullWindowHandle)
@@ -510,8 +545,9 @@ void PlatformSetWindowSize(CefRefPtr<CefBrowser> browser, const CefSize& size)
 CefPoint PlatformGetWindowPosition(CefRefPtr<CefBrowser> browser)
 {
 #if defined(CEF_X11)
-    ::Display* display = cef_get_xdisplay();
-    DCHECK(display);
+    ::Display* display = X11Display();
+    if (!display)
+        return CefPoint();
 
     ::Window window = browser->GetHost()->GetWindowHandle();
     if (window == kNullWindowHandle)
@@ -536,8 +572,9 @@ CefPoint PlatformGetWindowPosition(CefRefPtr<CefBrowser> browser)
 void PlatformSetWindowPosition(CefRefPtr<CefBrowser> browser, const CefPoint& position)
 {
 #if defined(CEF_X11)
-    ::Display* display = cef_get_xdisplay();
-    DCHECK(display);
+    ::Display* display = X11Display();
+    if (!display)
+        return;
 
     ::Window window = browser->GetHost()->GetWindowHandle();
     if (window == kNullWindowHandle)
@@ -551,8 +588,9 @@ void PlatformSetWindowPosition(CefRefPtr<CefBrowser> browser, const CefPoint& po
 void PlatformWindowRequestFocus(CefRefPtr<CefBrowser> browser)
 {
 #if defined(CEF_X11)
-    ::Display* display = cef_get_xdisplay();
-    DCHECK(display);
+    ::Display* display = X11Display();
+    if (!display)
+        return;
 
     ::Window window = browser->GetHost()->GetWindowHandle();
     if (window == kNullWindowHandle)
@@ -561,6 +599,70 @@ void PlatformWindowRequestFocus(CefRefPtr<CefBrowser> browser)
     XSetInputFocus(display, window, RevertToParent, CurrentTime);
     XFlush(display);
 #endif // defined(CEF_X11)
+}
+
+bool PlatformSupportsWindowTransparency()
+{
+    const cef_linux_windowing_backend_t backend = CefGetLinuxWindowingBackend();
+    if (backend == CEF_LINUX_WINDOWING_BACKEND_WAYLAND)
+        return true;
+    if (backend != CEF_LINUX_WINDOWING_BACKEND_X11)
+        return false;
+#if defined(CEF_X11)
+    Display* display = XOpenDisplay(NULL);
+    if (!display)
+        return false;
+    const std::string selection = "_NET_WM_CM_S" + std::to_string(DefaultScreen(display));
+    const Atom atom = XInternAtom(display, selection.c_str(), False);
+    const bool composited = atom != None && XGetSelectionOwner(display, atom) != None;
+    XCloseDisplay(display);
+    return composited;
+#else
+    return false;
+#endif
+}
+
+bool PlatformUsesInputRegionForClickThrough()
+{
+    const cef_linux_windowing_backend_t backend = CefGetLinuxWindowingBackend();
+    if (backend == CEF_LINUX_WINDOWING_BACKEND_WAYLAND)
+        return true;
+#if defined(CEF_X11)
+    if (backend == CEF_LINUX_WINDOWING_BACKEND_X11)
+    {
+        static const bool xwayland = []
+        {
+            ::Display* display = X11Display();
+            int opcode, event, error;
+            return display && XQueryExtension(display, "XWAYLAND", &opcode, &event, &error);
+        }();
+        return xwayland;
+    }
+#endif
+    return false;
+}
+
+bool PlatformGetCursorState(CefPoint& screen_dip, bool& button_down)
+{
+    if (CefGetLinuxWindowingBackend() != CEF_LINUX_WINDOWING_BACKEND_X11)
+        return false;
+#if defined(CEF_X11)
+    static Display* display = XOpenDisplay(NULL);
+    if (!display)
+        return false;
+    Window root, child;
+    int root_x, root_y, window_x, window_y;
+    unsigned int mask;
+    if (!XQueryPointer(display, DefaultRootWindow(display), &root, &child, &root_x, &root_y, &window_x, &window_y, &mask))
+        return false;
+    CefRefPtr<CefDisplay> cef_display = CefDisplay::GetDisplayNearestPoint(CefPoint(root_x, root_y), true);
+    const float scale = cef_display && cef_display->GetDeviceScaleFactor() > 0 ? cef_display->GetDeviceScaleFactor() : 1.0f;
+    screen_dip = CefPoint(static_cast<int>(std::floor(root_x / scale)), static_cast<int>(std::floor(root_y / scale)));
+    button_down = (mask & (Button1Mask | Button2Mask | Button3Mask)) != 0;
+    return true;
+#else
+    return false;
+#endif
 }
 
 } // namespace shared

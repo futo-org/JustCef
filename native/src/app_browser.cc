@@ -246,7 +246,11 @@ public:
             windowCreate.centered = true;
             windowCreate.contextMenuEnable = true;
             windowCreate.developerToolsEnabled = true;
-            windowCreate.frameless = false;
+            const bool transparent = command_line->HasSwitch("transparent") && !command_line->HasSwitch("headless");
+            if (command_line->HasSwitch("transparent") && !transparent)
+                LOG(WARNING) << "--transparent is ignored with --headless.";
+            windowCreate.frameless = command_line->HasSwitch("frameless") || transparent;
+            windowCreate.transparent = transparent;
             windowCreate.fullscreen = false;
             windowCreate.logConsole = false;
             windowCreate.minimumWidth = 0;

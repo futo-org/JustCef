@@ -271,6 +271,7 @@ std::map<std::string, Expected> Expectations()
                                             CHECK(reader.Read<std::uint32_t>() == 5000u);
                                             CHECK(reader.Read<std::uint8_t>() == static_cast<std::uint8_t>(ModifyTimeoutPolicy::Cancel));
                                             CHECK(reader.Read<std::uint32_t>() == 30000u);
+                                            CHECK(reader.Read<bool>() == false);
                                         });
     expectations["window_create_ok"] = Ok(3,
                                           [](PacketReader& reader)
@@ -301,6 +302,12 @@ std::map<std::string, Expected> Expectations()
                                                   CHECK(reader.Read<std::int32_t>() == -100);
                                                   CHECK(reader.Read<std::int32_t>() == 200);
                                               });
+    expectations["window_set_click_through"] = Req(63,
+                                                   [](PacketReader& reader)
+                                                   {
+                                                       CHECK(reader.Read<std::int32_t>() == 1);
+                                                       CHECK(reader.Read<std::uint8_t>() == static_cast<std::uint8_t>(ClickThroughMode::Content));
+                                                   });
     expectations["window_set_zoom"] = Req(9,
                                           [](PacketReader& reader)
                                           {

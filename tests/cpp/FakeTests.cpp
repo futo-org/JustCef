@@ -224,18 +224,20 @@ TEST_CASE("runtime info reports native OS and Linux backend without a window")
         RunUntilIdle(io,
                      [&]() -> asio::awaitable<void>
                      {
-                         const std::array<std::array<int, 2>, 6> cases{{{0, 0}, {1, 0}, {2, 0}, {3, 0}, {3, 1}, {3, 2}}};
+                         const std::array<std::array<int, 3>, 7> cases{{{0, 0, 0}, {1, 0, 1}, {2, 0, 1}, {3, 0, 0}, {3, 1, 0}, {3, 1, 1}, {3, 2, 1}}};
                          for (const auto& value : cases)
                          {
-                             harness.fake.Command(Configure("GetRuntimeInfo", "ok", {{"runtimeInfo", Json::array({value[0], value[1]})}}));
+                             harness.fake.Command(Configure("GetRuntimeInfo", "ok", {{"runtimeInfo", Json::array({value[0], value[1], value[2]})}}));
                              const auto info = co_await harness.process->GetRuntimeInfoAsync();
                              CHECK(info.operating_system == static_cast<RuntimeOperatingSystem>(value[0]));
+                             CHECK(info.transparency_supported == (value[2] == 1));
                              if (value[0] == 3)
                                  CHECK(info.linux_windowing_backend == static_cast<LinuxWindowingBackend>(value[1]));
                              else
                                  CHECK_FALSE(info.linux_windowing_backend.has_value());
                          }
-                         const std::vector<Json> invalid{Json::array(), Json::array({3}), Json::array({3, 2, 0}), Json::array({4, 0}), Json::array({3, 3}), Json::array({1, 2})};
+                         const std::vector<Json> invalid{Json::array(), Json::array({3}), Json::array({3, 2}), Json::array({3, 2, 1, 0}), Json::array({4, 0, 1}),
+                                                         Json::array({3, 3, 1}), Json::array({1, 2, 1}), Json::array({3, 2, 2})};
                          for (const auto& payload : invalid)
                          {
                              harness.fake.Command(Configure("GetRuntimeInfo", "ok", {{"runtimeInfo", payload}}));
@@ -287,95 +289,61 @@ TEST_CASE("native drag files serialize and clear on navigation")
     CHECK(harness.fake.ViolationCount() == 0);
 }
 
-TEST_CASE("caption regions serialize roles, reject ambiguous bounds and clear on navigation")
+TEST_CASE("transparent windows preserve opaque defaults and reject framed requests")
 {
-    Watchdog watchdog(60s, "caption button regions");
+    Watchdog watchdog(60s, "transparent windows");
     asio::io_context io;
     Harness harness;
     harness.Start(io.get_executor());
-    const bool done = RunUntilIdle(
-        io,
-        [&]() -> asio::awaitable<void>
-        {
-            co_await harness.process->WaitForReadyAsync();
-            WindowCreateOptions options;
-            options.frameless = true;
-            auto window = co_await harness.process->CreateWindowAsync(options);
-            std::vector<CaptionButtonRegion> regions{{660, 4, 46, 36, CaptionButton::Minimize}, {706, 4, 46, 36, CaptionButton::Maximize}, {752, 4, 46, 36, CaptionButton::Close}};
-            co_await window->SetCaptionButtonRegionsAsync(regions);
-            const Json expected = Json::array({Json::array({660, 4, 46, 36, 1}), Json::array({706, 4, 46, 36, 2}), Json::array({752, 4, 46, 36, 3})});
-            CHECK(harness.fake.State()["windows"][0]["captionButtonRegions"] == expected);
-            co_await window->NavigateAsync("https://app/next");
-            CHECK(harness.fake.State()["windows"][0]["captionButtonRegions"].empty());
-            co_await window->SetCaptionButtonRegionsAsync(regions);
-            co_await window->SetCaptionButtonRegionsAsync();
-            CHECK(harness.fake.State()["windows"][0]["captionButtonRegions"].empty());
-            regions = {{0, 0, 20, 20, CaptionButton::Close}, {0, 0, 20, 20, CaptionButton::Maximize}};
-            CHECK_THROWS_AS(co_await window->SetCaptionButtonRegionsAsync(regions), std::invalid_argument);
-            regions[1] = {100, 0, 20, 20, CaptionButton::Close};
-            CHECK_THROWS_AS(co_await window->SetCaptionButtonRegionsAsync(regions), std::invalid_argument);
-            regions = {{INT32_MAX, 0, 1, 20, CaptionButton::Maximize}};
-            CHECK_THROWS_AS(co_await window->SetCaptionButtonRegionsAsync(regions), std::invalid_argument);
-            regions = {{0, 0, 1, 20, static_cast<CaptionButton>(255)}};
-            CHECK_THROWS_AS(co_await window->SetCaptionButtonRegionsAsync(regions), std::invalid_argument);
-            regions.resize(4);
-            CHECK_THROWS_AS(co_await window->SetCaptionButtonRegionsAsync(regions), std::invalid_argument);
-            auto framed = co_await harness.process->CreateWindowAsync(WindowCreateOptions{});
-            try
-            {
-                co_await framed->SetCaptionButtonRegionsAsync();
-                FAIL("expected Unsupported");
-            }
-            catch (const RemoteError& error)
-            {
-                CHECK(error.GetStatus() == Status::Unsupported);
-            }
-        }());
+    const bool done = RunUntilIdle(io, [&]() -> asio::awaitable<void>
+    {
+        co_await harness.process->WaitForReadyAsync();
+        WindowCreateOptions options;
+        options.frameless = true;
+        auto opaque = co_await harness.process->CreateWindowAsync(options);
+        options.transparent = true;
+        options.caption_buttons_enabled = true;
+        auto transparent = co_await harness.process->CreateWindowAsync(options);
+        co_await transparent->NavigateAsync("https://app/next");
+        const auto state = harness.fake.State();
+        REQUIRE(state["windows"].size() == 2);
+        CHECK(state["windows"][0]["id"] == opaque->Identifier());
+        CHECK(state["windows"][0]["transparent"] == false);
+        CHECK(state["windows"][1]["id"] == transparent->Identifier());
+        CHECK(state["windows"][1]["transparent"] == true);
+        CHECK(state["windows"][0]["captionButtonsEnabled"] == false);
+        CHECK(state["windows"][1]["captionButtonsEnabled"] == true);
+
+        options.frameless = false;
+        CHECK_THROWS_AS(co_await harness.process->CreateWindowAsync(options), std::invalid_argument);
+        CHECK(harness.fake.State()["windows"].size() == 2);
+    }());
     CHECK(done);
     CHECK(harness.fake.ViolationCount() == 0);
 }
 
-TEST_CASE("frameless drag overrides preserve exclusions, validate bounds and restore CSS")
+TEST_CASE("click-through modes default off and reach the window")
 {
-    Watchdog watchdog(60s, "draggable regions");
+    Watchdog watchdog(60s, "click-through");
     asio::io_context io;
     Harness harness;
     harness.Start(io.get_executor());
-    const bool done = RunUntilIdle(io,
-                                   [&]() -> asio::awaitable<void>
-                                   {
-                                       co_await harness.process->WaitForReadyAsync();
-                                       WindowCreateOptions options;
-                                       options.frameless = true;
-                                       auto window = co_await harness.process->CreateWindowAsync(options);
-                                       std::vector<DraggableRegion> regions{{0, 0, 800, 40}, {700, 0, 100, 40, false}};
-                                       co_await window->SetDraggableRegionsAsync(regions);
-                                       const Json expected = Json::array({Json::array({0, 0, 800, 40, true}), Json::array({700, 0, 100, 40, false})});
-                                       CHECK(harness.fake.State()["windows"][0]["draggableRegions"] == expected);
-                                       co_await window->NavigateAsync("https://app/next");
-                                       CHECK(harness.fake.State()["windows"][0]["draggableRegions"] == expected);
-                                       co_await window->SetDraggableRegionsAsync(std::vector<DraggableRegion>{});
-                                       CHECK(harness.fake.State()["windows"][0]["draggableRegions"].empty());
-                                       co_await window->SetDraggableRegionsAsync();
-                                       CHECK(harness.fake.State()["windows"][0]["draggableRegions"].is_null());
-
-                                       regions = {{0, 0, 0, 40}};
-                                       CHECK_THROWS_AS(co_await window->SetDraggableRegionsAsync(regions), std::invalid_argument);
-                                       regions = {{INT32_MAX, 0, 1, 40}};
-                                       CHECK_THROWS_AS(co_await window->SetDraggableRegionsAsync(regions), std::invalid_argument);
-                                       regions.resize(4097);
-                                       CHECK_THROWS_AS(co_await window->SetDraggableRegionsAsync(regions), std::invalid_argument);
-                                       auto framed = co_await harness.process->CreateWindowAsync(WindowCreateOptions{});
-                                       try
-                                       {
-                                           co_await framed->SetDraggableRegionsAsync();
-                                           FAIL("expected Unsupported");
-                                       }
-                                       catch (const RemoteError& error)
-                                       {
-                                           CHECK(error.GetStatus() == Status::Unsupported);
-                                       }
-                                   }());
+    const bool done = RunUntilIdle(io, [&]() -> asio::awaitable<void>
+    {
+        co_await harness.process->WaitForReadyAsync();
+        WindowCreateOptions options;
+        options.frameless = true;
+        options.transparent = true;
+        auto window = co_await harness.process->CreateWindowAsync(options);
+        CHECK(harness.fake.State()["windows"][0]["clickThrough"] == 0);
+        for (const auto mode : {ClickThroughMode::Content, ClickThroughMode::Window, ClickThroughMode::Off})
+        {
+            co_await window->SetClickThroughAsync(mode);
+            CHECK(harness.fake.State()["windows"][0]["clickThrough"] == static_cast<int>(mode));
+        }
+        CHECK_THROWS_AS(co_await window->SetClickThroughAsync(static_cast<ClickThroughMode>(3)), std::invalid_argument);
+        CHECK(harness.fake.State()["windows"][0]["clickThrough"] == 0);
+    }());
     CHECK(done);
     CHECK(harness.fake.ViolationCount() == 0);
 }
@@ -1611,7 +1579,7 @@ TEST_CASE("fake C8 pending calls fail when the child exits while a grandchild ho
     CHECK(harness.process->HasExited());
 }
 
-TEST_CASE("fake the CreateWindowAsync argument overload keeps its options alive")
+TEST_CASE("CreateWindowAsync keeps temporary options alive")
 {
     Watchdog watchdog(60s, "create window options");
     asio::io_context io;
@@ -1623,13 +1591,18 @@ TEST_CASE("fake the CreateWindowAsync argument overload keeps its options alive"
                              [&]() -> asio::awaitable<void>
                              {
                                  co_await harness.process->WaitForReadyAsync();
-                                 auto pending = harness.process->CreateWindowAsync(
-                                     "https://fake.invalid/created", 320, 240, 800, 600, false, false, true, false, true, false, true, false, false, RequestProxy{}, false,
-                                     RequestModifier{}, false, std::string("Created"), std::nullopt, std::nullopt, true,
-                                     [](JustCefWindow&, std::string, std::string json) -> asio::awaitable<std::optional<std::string>>
+                                 auto pending = harness.process->CreateWindowAsync(WindowCreateOptions{
+                                     .url = "https://fake.invalid/created",
+                                     .minimum_width = 320,
+                                     .minimum_height = 240,
+                                     .preferred_width = 800,
+                                     .preferred_height = 600,
+                                     .title = "Created",
+                                     .bridge_enabled = true,
+                                     .bridge_rpc_handler = [](JustCefWindow&, std::string, std::string json) -> asio::awaitable<std::optional<std::string>>
                                      {
                                          co_return json;
-                                     });
+                                     }});
                                  ClobberStack();
                                  window = co_await std::move(pending);
                                  co_await window->WaitUntilLoadedAsync();
@@ -2016,11 +1989,11 @@ TEST_CASE("fake download updates retain wire order across a multi-threaded execu
     auto window = Await(pool.get_executor(), harness.process->CreateWindowAsync(WindowCreateOptions{}));
     std::mutex mutex;
     std::condition_variable changed;
-    std::vector<int> received;
+    std::vector<std::int64_t> received;
     window->OnDownloadUpdated.Connect(
-        [&](std::string json)
+        [&](const DownloadUpdate& update)
         {
-            const int value = Json::parse(json).at("receivedBytes").get<int>();
+            const auto value = update.received_bytes;
             {
                 std::lock_guard<std::mutex> lock(mutex);
                 received.push_back(value);
@@ -2064,12 +2037,12 @@ TEST_CASE("fake browser capture permission and download bindings preserve option
         pdf_options.page_ranges = "2-3";
         const auto pdf = co_await window->PrintToPdfAsync(pdf_options);
         CHECK(std::string(pdf.begin(), pdf.end()) == "%PDF-");
-        co_await window->SetMediaPermissionsAsync("https://request.test", 2, 2, "https://top.test");
+        co_await window->SetMediaPermissionsAsync("https://request.test", MediaPermission::Camera, PermissionSetting::Block, "https://top.test");
         const auto settings = co_await window->GetMediaPermissionsAsync("https://request.test");
-        CHECK(settings.microphone == 1);
-        CHECK(settings.camera == 2);
+        CHECK(settings.microphone == PermissionSetting::Allow);
+        CHECK(settings.camera == PermissionSetting::Block);
         co_await window->StartDownloadAsync("https://files.test/spaced%20file.bin");
-        for (const std::string action : {"pause", "resume", "cancel"})
+        for (auto action : {DownloadAction::Pause, DownloadAction::Resume, DownloadAction::Cancel})
             co_await window->ControlDownloadAsync(42, action);
         const auto last_control = co_await harness.fake.WaitAsync([](const Json& event) {
             return event.value("event", "") == "browserCommand" && event.value("name", "") == "downloadControl" &&

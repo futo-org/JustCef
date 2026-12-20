@@ -1071,10 +1071,12 @@ public:
                                                         {
                                                             const auto os = ReadRequired<std::uint8_t>(reader, "operatingSystem");
                                                             const auto backend = ReadRequired<std::uint8_t>(reader, "linuxWindowingBackend");
-                                                            if (reader.RemainingSize() != 0 || os > 3 || backend > 2 || (os != 3 && backend != 0))
+                                                            const auto transparency = ReadRequired<std::uint8_t>(reader, "transparencySupported");
+                                                            if (reader.RemainingSize() != 0 || os > 3 || backend > 2 || (os != 3 && backend != 0) || transparency > 1)
                                                                 throw detail::ProtocolError("Invalid runtime information response.");
                                                             RuntimeInfo info;
                                                             info.operating_system = static_cast<RuntimeOperatingSystem>(os);
+                                                            info.transparency_supported = transparency == 1;
                                                             if (info.operating_system == RuntimeOperatingSystem::Linux)
                                                                 info.linux_windowing_backend = static_cast<LinuxWindowingBackend>(backend);
                                                             return info;
@@ -1092,6 +1094,12 @@ public:
     {
         EnsureStarted();
 
+        if (options.caption_buttons_enabled && !options.frameless)
+            throw std::invalid_argument("Caption buttons require a frameless window.");
+        if (options.transparent && !options.frameless)
+        {
+            throw std::invalid_argument("Transparent windows require frameless to be true.");
+        }
         if (options.proxy_requests && !options.request_proxy)
         {
             throw std::invalid_argument("When proxy_requests is true, request_proxy must be set.");
@@ -1134,6 +1142,9 @@ public:
         writer.Write<std::uint32_t>(ClampMilliseconds(options.modify_timeout));
         writer.Write<std::uint8_t>(static_cast<std::uint8_t>(options.modify_timeout_policy));
         writer.Write<std::uint32_t>(ClampMilliseconds(options.proxy_open_timeout));
+        writer.Write<bool>(options.transparent);
+        if (options.caption_buttons_enabled)
+            writer.Write<bool>(true);
 
         auto window = std::make_shared<std::shared_ptr<JustCefWindow>>();
         (void)co_await AsyncRawCall(detail::OpcodeController::WindowCreate, std::move(writer), true,
@@ -1202,6 +1213,18 @@ public:
         writer.Write<std::int32_t>(identifier);
         writer.Write<bool>(always_on_top);
         co_await AsyncVoidCall(detail::OpcodeController::WindowSetAlwaysOnTop, std::move(writer));
+    }
+
+    asio::awaitable<void> WindowSetClickThroughAsync(int identifier, ClickThroughMode mode)
+    {
+        if (mode != ClickThroughMode::Off && mode != ClickThroughMode::Window && mode != ClickThroughMode::Content)
+        {
+            throw std::invalid_argument("Unknown click-through mode.");
+        }
+        detail::PacketWriter writer;
+        writer.Write<std::int32_t>(identifier);
+        writer.Write<std::uint8_t>(static_cast<std::uint8_t>(mode));
+        co_await AsyncVoidCall(detail::OpcodeController::WindowSetClickThrough, std::move(writer));
     }
 
     asio::awaitable<void> WindowSetFullscreenAsync(int identifier, bool fullscreen)
@@ -1291,63 +1314,6 @@ public:
             writer.WriteSizePrefixedString(path);
         }
         co_await AsyncVoidCall(detail::OpcodeController::WindowSetNextDragFiles, std::move(writer));
-    }
-
-    asio::awaitable<void> WindowSetDraggableRegionsAsync(int identifier, std::optional<std::vector<DraggableRegion>> regions)
-    {
-        detail::PacketWriter writer;
-        writer.Write<std::int32_t>(identifier);
-        writer.Write<bool>(regions.has_value());
-        if (regions)
-        {
-            if (regions->size() > 4096)
-                throw std::invalid_argument("At most 4096 draggable regions are supported.");
-            writer.Write<std::uint32_t>(static_cast<std::uint32_t>(regions->size()));
-            for (const auto& region : *regions)
-            {
-                if (region.width <= 0 || region.height <= 0 || std::int64_t(region.x) + region.width > (std::numeric_limits<std::int32_t>::max)() ||
-                    std::int64_t(region.y) + region.height > (std::numeric_limits<std::int32_t>::max)())
-                    throw std::invalid_argument("Regions must have positive dimensions and fit in signed 32-bit coordinates.");
-                writer.Write<std::int32_t>(region.x);
-                writer.Write<std::int32_t>(region.y);
-                writer.Write<std::int32_t>(region.width);
-                writer.Write<std::int32_t>(region.height);
-                writer.Write<bool>(region.draggable);
-            }
-        }
-        co_await AsyncVoidCall(detail::OpcodeController::WindowSetDraggableRegions, std::move(writer));
-    }
-
-    asio::awaitable<void> WindowSetCaptionButtonRegionsAsync(int identifier, std::vector<CaptionButtonRegion> regions)
-    {
-        if (regions.size() > 3)
-            throw std::invalid_argument("At most three caption button regions are supported.");
-        std::uint8_t seen = 0;
-        detail::PacketWriter writer;
-        writer.Write<std::int32_t>(identifier);
-        writer.Write<std::uint32_t>(static_cast<std::uint32_t>(regions.size()));
-        for (std::size_t i = 0; i < regions.size(); ++i)
-        {
-            const auto& r = regions[i];
-            const auto role = static_cast<std::uint8_t>(r.button);
-            if (role < 1 || role > 3 || (seen & (1u << role)) || r.width <= 0 || r.height <= 0 || std::int64_t(r.x) + r.width > INT32_MAX ||
-                std::int64_t(r.y) + r.height > INT32_MAX)
-                throw std::invalid_argument("Caption regions require unique roles and positive, signed 32-bit bounds.");
-            for (std::size_t j = 0; j < i; ++j)
-            {
-                const auto& other = regions[j];
-                if (r.x < std::int64_t(other.x) + other.width && other.x < std::int64_t(r.x) + r.width && r.y < std::int64_t(other.y) + other.height &&
-                    other.y < std::int64_t(r.y) + r.height)
-                    throw std::invalid_argument("Caption button regions must not overlap.");
-            }
-            seen |= 1u << role;
-            writer.Write<std::int32_t>(r.x);
-            writer.Write<std::int32_t>(r.y);
-            writer.Write<std::int32_t>(r.width);
-            writer.Write<std::int32_t>(r.height);
-            writer.Write<std::uint8_t>(role);
-        }
-        co_await AsyncVoidCall(detail::OpcodeController::WindowSetCaptionButtonRegions, std::move(writer));
     }
 
     asio::awaitable<Size> WindowGetSizeAsync(int identifier)
@@ -2396,7 +2362,7 @@ private:
             if (!json)
                 throw detail::ProtocolError("Missing download status.");
             if (auto browser = GetBrowser(identifier))
-                PostEvent(browser, &JustCefBrowser::OnDownloadUpdated, *json);
+                PostEvent(browser, &JustCefBrowser::OnDownloadUpdated, JustCefBrowser::ParseDownloadUpdate(*json));
             break;
         }
         case detail::OpcodeClientNotification::WindowPopupCreated:
@@ -2919,43 +2885,6 @@ asio::awaitable<void> JustCefProcess::PrintAsync(std::string message)
 asio::awaitable<std::shared_ptr<JustCefWindow>> JustCefProcess::CreateWindowAsync(const WindowCreateOptions& options)
 {
     return impl_->CreateWindowAsync(options);
-}
-
-asio::awaitable<std::shared_ptr<JustCefWindow>> JustCefProcess::CreateWindowAsync(std::string url, int minimum_width, int minimum_height, int preferred_width, int preferred_height,
-                                                                                  bool fullscreen, bool context_menu_enable, bool shown, bool developer_tools_enabled,
-                                                                                  bool resizable, bool frameless, bool centered, bool proxy_requests, bool log_console,
-                                                                                  RequestProxy request_proxy, bool modify_requests, RequestModifier request_modifier,
-                                                                                  bool modify_request_body, std::optional<std::string> title, std::optional<std::string> icon_path,
-                                                                                  std::optional<std::string> app_id, bool bridge_enabled, BridgeRpcHandler bridge_rpc_handler,
-                                                                                  bool views_enabled, ViewCreatedHandler view_created_handler)
-{
-    return CreateWindowAsync(WindowCreateOptions{
-        .url = std::move(url),
-        .minimum_width = minimum_width,
-        .minimum_height = minimum_height,
-        .preferred_width = preferred_width,
-        .preferred_height = preferred_height,
-        .fullscreen = fullscreen,
-        .context_menu_enable = context_menu_enable,
-        .shown = shown,
-        .developer_tools_enabled = developer_tools_enabled,
-        .resizable = resizable,
-        .frameless = frameless,
-        .centered = centered,
-        .proxy_requests = proxy_requests,
-        .log_console = log_console,
-        .request_proxy = std::move(request_proxy),
-        .modify_requests = modify_requests,
-        .request_modifier = std::move(request_modifier),
-        .modify_request_body = modify_request_body,
-        .title = std::move(title),
-        .icon_path = std::move(icon_path),
-        .app_id = std::move(app_id),
-        .bridge_enabled = bridge_enabled,
-        .bridge_rpc_handler = std::move(bridge_rpc_handler),
-        .views_enabled = views_enabled,
-        .view_created_handler = std::move(view_created_handler),
-    });
 }
 
 asio::awaitable<void> JustCefProcess::NotifyExitAsync()

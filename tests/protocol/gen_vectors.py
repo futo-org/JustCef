@@ -8,7 +8,7 @@ N2C = "nativeToController"
 TYPES = {0: "Request", 1: "Response", 2: "Notification", 3: "Cancel"}
 STATUS = {0: "Ok", 1: "Error", 2: "Canceled", 3: "NotFound", 4: "NotHandled", 5: "Unsupported", 6: "ShuttingDown", 7: "TooLarge", 8: "InvalidRequest"}
 
-CONTROLLER_OPS = {0: "Ping", 1: "Print", 2: "Echo", 3: "WindowCreate", 6: "WindowLoadUrl", 9: "WindowSetZoom", 15: "WindowSetPosition", 20: "WindowShow", 22: "WindowClose", 34: "WindowSetModifyRequests", 39: "PickFile", 41: "SaveFile", 42: "WindowExecuteDevToolsMethod", 44: "WindowSetTitle", 50: "WindowGetSize", 56: "WindowGetZoom", 57: "WindowBridgeRpc", 99: "Unknown"}
+CONTROLLER_OPS = {0: "Ping", 1: "Print", 2: "Echo", 3: "WindowCreate", 6: "WindowLoadUrl", 9: "WindowSetZoom", 15: "WindowSetPosition", 20: "WindowShow", 22: "WindowClose", 34: "WindowSetModifyRequests", 39: "PickFile", 41: "SaveFile", 42: "WindowExecuteDevToolsMethod", 44: "WindowSetTitle", 50: "WindowGetSize", 56: "WindowGetZoom", 57: "WindowBridgeRpc", 63: "WindowSetClickThrough", 99: "Unknown"}
 CONTROLLER_NOTIFICATIONS = {0: "Exit", 1: "StreamData", 2: "StreamEnd", 3: "StreamError"}
 CLIENT_OPS = {2: "Echo", 3: "WindowProxyRequest", 4: "WindowModifyRequest", 9: "WindowBridgeRpc", 11: "WindowViewCreated"}
 CLIENT_NOTIFICATIONS = {0: "Ready", 1: "Exit", 2: "WindowOpened", 3: "WindowClosed", 12: "WindowFullscreenChanged", 13: "WindowFrameLoadStart", 14: "WindowFrameLoadEnd", 15: "WindowFrameLoadError", 16: "WindowDevToolsEvent", 17: "WindowLoadingStateChanged", 18: "StreamCredit", 19: "StreamCancel", 20: "WidevineStatus", 250: "Debug"}
@@ -156,12 +156,14 @@ vec("window_create", C2N, REQ, 3, 7, [
     ("modifyTimeoutMs", "u32", 5000),
     ("modifyTimeoutPolicy", "u8", 1),
     ("proxyOpenTimeoutMs", "u32", 30000),
+    ("transparent", "bool", False),
 ])
 vec("window_create_ok", N2C, RESP, 3, 7, [("browserId", "i32", 1)], status=0)
 vec("load_url", C2N, REQ, 6, 7, [("browserId", "i32", 1), ("url", "str", "https://example.com/next")])
 vec("window_get_size", C2N, REQ, 50, 7, [("browserId", "i32", 1)])
 vec("window_get_size_ok", N2C, RESP, 50, 7, [("width", "i32", 800), ("height", "i32", 600)], status=0)
 vec("window_set_position", C2N, REQ, 15, 7, [("browserId", "i32", 1), ("x", "i32", -100), ("y", "i32", 200)])
+vec("window_set_click_through", C2N, REQ, 63, 7, [("browserId", "i32", 1), ("mode", "u8", 2)])
 vec("window_set_zoom", C2N, REQ, 9, 7, [("browserId", "i32", 1), ("level", "f64", -1.5)])
 vec("window_get_zoom_ok", N2C, RESP, 56, 7, [("level", "f64", 1.25)], status=0)
 vec("window_close", C2N, REQ, 22, 7, [("browserId", "i32", 1), ("force", "bool", True)])

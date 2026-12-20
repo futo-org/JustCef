@@ -75,15 +75,22 @@ public sealed class RealNativeHarness : IAsyncDisposable
 
     public async Task<JustCefWindow> OpenPageAsync(Func<JustCefWindow, string, string?, Task<string?>>? bridgeRpcHandler = null, Func<JustCefWindow, IPCRequest, IPCRequest?>? requestModifier = null, string path = "/index.html")
     {
-        var window = await Process.CreateWindowAsync(Origin + path, 320, 240, 800, 600,
-            developerToolsEnabled: true,
-            proxyRequests: true,
-            requestProxy: ServeAsync,
-            modifyRequests: requestModifier != null,
-            requestModifier: requestModifier,
-            modifyRequestBody: requestModifier != null,
-            bridgeEnabled: true,
-            bridgeRpcHandler: bridgeRpcHandler).WithTimeout(Wait);
+        var window = await Process.CreateWindowAsync(new WindowCreateOptions
+        {
+            Url = Origin + path,
+            MinimumWidth = 320,
+            MinimumHeight = 240,
+            PreferredWidth = 800,
+            PreferredHeight = 600,
+            DeveloperToolsEnabled = true,
+            ProxyRequests = true,
+            RequestProxy = ServeAsync,
+            ModifyRequests = requestModifier != null,
+            RequestModifier = requestModifier,
+            ModifyRequestBody = requestModifier != null,
+            BridgeEnabled = true,
+            BridgeRpcHandler = bridgeRpcHandler,
+        }).WithTimeout(Wait);
         await window.WaitUntilLoadedAsync().WithTimeout(Wait);
         return window;
     }

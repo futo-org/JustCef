@@ -1689,6 +1689,10 @@ if not options.nobuild and (chromium_checkout_changed or \
   # Generate project files.
   tool = os.path.join(cef_src_dir, 'tools', 'gclient_hook.py')
   run('%s %s' % (python_exe, tool), cef_src_dir)
+  patch_script = os.environ.get('CEF_CUSTOM_PATCH_SCRIPT', '').strip()
+  if os.path.basename(patch_script) == 'apply_cef_patches.py':
+    run('%s "%s" --cef-dir "%s" --verify-decoder' %
+        (python_exe, os.path.abspath(patch_script), cef_src_dir), cef_src_dir)
 
   # Build using autoninja for automatic `-j (#cores)` configuration.
   command = 'autoninja '

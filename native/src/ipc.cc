@@ -1,6 +1,8 @@
 #include "ipc.h"
 
 #include "bridge.h"
+#include "caption_buttons.h"
+#include "click_through.h"
 #include "browser_features.h"
 #include "client.h"
 #include "client_manager.h"
@@ -122,10 +124,9 @@ bool IsBrowserRequest(OpcodeController opcode)
     case OpcodeController::WindowRemoveDomainToProxy:
     case OpcodeController::WindowGetZoom:
     case OpcodeController::WindowBridgeRpc:
-    case OpcodeController::WindowSetDraggableRegions:
-    case OpcodeController::WindowSetCaptionButtonRegions:
     case OpcodeController::WindowSetNextDragFiles:
     case OpcodeController::WindowBrowserCommand:
+    case OpcodeController::WindowSetClickThrough:
         return true;
     default:
         return false;
@@ -391,6 +392,7 @@ bool IPC::HandleRequest(ipc::Reply& reply, OpcodeController opcode, PacketReader
 #endif
         writer.write<uint8_t>(os);
         writer.write<uint8_t>(backend);
+        writer.write<uint8_t>(shared::PlatformSupportsWindowTransparency() ? 1 : 0);
         return true;
     }
     case OpcodeController::Print:
@@ -434,6 +436,9 @@ bool IPC::HandleRequest(ipc::Reply& reply, OpcodeController opcode, PacketReader
         return true;
     case OpcodeController::WindowSetAlwaysOnTop:
         status = HandleWindowSetAlwaysOnTop(reader, writer);
+        return true;
+    case OpcodeController::WindowSetClickThrough:
+        status = HandleWindowSetClickThrough(reader, writer);
         return true;
     case OpcodeController::WindowSetFullscreen:
         status = HandleWindowSetFullscreen(reader, writer);
@@ -521,12 +526,6 @@ bool IPC::HandleRequest(ipc::Reply& reply, OpcodeController opcode, PacketReader
         return true;
     case OpcodeController::WindowSetNextDragFiles:
         status = HandleWindowSetNextDragFiles(reader, writer);
-        return true;
-    case OpcodeController::WindowSetCaptionButtonRegions:
-        status = HandleWindowSetCaptionButtonRegions(reader, writer);
-        return true;
-    case OpcodeController::WindowSetDraggableRegions:
-        status = HandleWindowSetDraggableRegions(reader, writer);
         return true;
     case OpcodeController::WindowAddDevToolsEventMethod:
         status = HandleAddDevToolsEventMethod(reader, writer);
@@ -1279,6 +1278,12 @@ public:
 
     void OnWindowClosing(CefRefPtr<CefWindow> window) override { justcef_view::OnHostWindowClosing(window); }
 
+    void OnWindowActivationChanged(CefRefPtr<CefWindow> window, bool active) override
+    {
+        if (auto browser = browser_view_ ? browser_view_->GetBrowser() : nullptr)
+            click_through::OnWindowStateChanged(browser);
+    }
+
     void OnWindowFullscreenTransition(CefRefPtr<CefWindow> window, bool is_completed) override
     {
         auto browser = browser_view_ ? browser_view_->GetBrowser() : nullptr;
@@ -1331,6 +1336,7 @@ public:
 #endif
 
     bool IsFrameless(CefRefPtr<CefWindow> window) override { return _settings.frameless == 1; }
+    bool IsTranslucent(CefRefPtr<CefWindow> window) override { return _settings.transparent; }
     bool CanResize(CefRefPtr<CefWindow> window) override { return _settings.resizable == 1; }
     bool CanMaximize(CefRefPtr<CefWindow> window) override { return _settings.resizable; }
 
@@ -1389,6 +1395,7 @@ public:
         {
             auto popup_settings = _settings;
             popup_settings.frameless = false;
+            popup_settings.transparent = false;
             cef_show_state_t showState = popup_settings.shown ? (popup_settings.fullscreen ? CEF_SHOW_STATE_FULLSCREEN : CEF_SHOW_STATE_NORMAL) : CEF_SHOW_STATE_HIDDEN;
             CefWindow::CreateTopLevelWindow(new WindowDelegate(popup_browser_view, runtime_style_, showState, popup_settings));
         }
@@ -1445,7 +1452,8 @@ CefRefPtr<Client> CreateBrowserWindow(const IPCWindowCreate& windowCreate, int p
 
     CefRefPtr<CefCommandLine> command_line = CefCommandLine::GetGlobalCommandLine();
     const bool headless = command_line->HasSwitch("headless");
-    const cef_runtime_style_t runtime_style = GetConfiguredRuntimeStyle();
+    DCHECK(!windowCreate.transparent || (windowCreate.frameless && !headless));
+    const cef_runtime_style_t runtime_style = windowCreate.transparent ? CEF_RUNTIME_STYLE_ALLOY : GetConfiguredRuntimeStyle();
 
     CefRefPtr<Client> client = new Client(windowCreate);
     if (routingSource)
@@ -1453,6 +1461,11 @@ CefRefPtr<Client> CreateBrowserWindow(const IPCWindowCreate& windowCreate, int p
     client->popupParentId = popupParentId;
     client->interceptNewWindows = interceptNewWindows;
     CefBrowserSettings settings;
+    if (windowCreate.transparent)
+    {
+        settings.windowed_transparency_enabled = true;
+        settings.background_color = CefColorSetARGB(0, 0, 0, 0);
+    }
     CefRefPtr<CefDictionaryValue> extra_info = CreateBridgeExtraInfo(windowCreate.bridgeEnabled, nullptr, windowCreate.viewsEnabled);
 
     if (headless)
@@ -1466,16 +1479,25 @@ CefRefPtr<Client> CreateBrowserWindow(const IPCWindowCreate& windowCreate, int p
         return client;
     }
 
+    if (windowCreate.frameless && windowCreate.captionButtonsEnabled)
+    {
+        if (!extra_info)
+            extra_info = CefDictionaryValue::Create();
+        extra_info->SetBool(kCaptionButtonsEnabled, true);
+    }
+
     cef_show_state_t showState = windowCreate.shown ? (windowCreate.fullscreen ? CEF_SHOW_STATE_FULLSCREEN : CEF_SHOW_STATE_NORMAL) : CEF_SHOW_STATE_HIDDEN;
 
     CefRefPtr<CefBrowserView> browser_view =
         CefBrowserView::CreateBrowserView(client, windowCreate.url, settings, extra_info, nullptr, new BrowserViewDelegate(windowCreate, runtime_style));
+    if (!browser_view)
+        return nullptr;
     CefWindow::CreateTopLevelWindow(new WindowDelegate(browser_view, runtime_style, showState, windowCreate));
 
     return client;
 }
 
-CefRefPtr<Client> HandleWindowCreateInternal(PacketReader& reader, std::string& initialUrl)
+CefRefPtr<Client> HandleWindowCreateInternal(PacketReader& reader, std::string& initialUrl, ipc::StatusCode& status, std::string& error)
 {
     std::optional<bool> resizable = reader.read<bool>();
     std::optional<bool> frameless = reader.read<bool>();
@@ -1501,10 +1523,33 @@ CefRefPtr<Client> HandleWindowCreateInternal(PacketReader& reader, std::string& 
     std::optional<uint32_t> modifyTimeoutMs = reader.read<uint32_t>();
     std::optional<uint8_t> modifyTimeoutPolicy = reader.read<uint8_t>();
     std::optional<uint32_t> proxyOpenTimeoutMs = reader.read<uint32_t>();
+    const bool transparent = reader.read<bool>().value_or(false);
     if (!resizable || !frameless || !fullscreen || !centered || !shown || !contextMenuEnable || !developerToolsEnabled || !modifyRequests || !modifyRequestBody || !proxyRequests ||
         !logConsole || !bridgeEnabled || !minimumWidth || !minimumHeight || !preferredWidth || !preferredHeight || !url)
     {
         LOG(ERROR) << "HandleWindowCreate called without valid data. Ignored.";
+        status = ipc::StatusCode::InvalidRequest;
+        error = "WindowCreate requires a valid window creation payload.";
+        return nullptr;
+    }
+
+    const auto captions = reader.read<uint8_t>().value_or(0);
+    if (captions > 1 || (captions && !*frameless) || reader.remainingSize())
+    {
+        status = ipc::StatusCode::InvalidRequest;
+        error = "Invalid caption button options.";
+        return nullptr;
+    }
+    if (transparent && !*frameless)
+    {
+        status = ipc::StatusCode::InvalidRequest;
+        error = "Transparent windows require frameless=true.";
+        return nullptr;
+    }
+    if (transparent && CefCommandLine::GetGlobalCommandLine()->HasSwitch("headless"))
+    {
+        status = ipc::StatusCode::Unsupported;
+        error = "Transparent native windows are unavailable with --headless.";
         return nullptr;
     }
 
@@ -1532,6 +1577,8 @@ CefRefPtr<Client> HandleWindowCreateInternal(PacketReader& reader, std::string& 
     windowCreate.modifyTimeoutMs = modifyTimeoutMs.value_or(0);
     windowCreate.modifyTimeoutPolicy = modifyTimeoutPolicy.value_or(0) == 1 ? ModifyTimeoutPolicy::Cancel : ModifyTimeoutPolicy::Continue;
     windowCreate.proxyOpenTimeoutMs = proxyOpenTimeoutMs.value_or(0);
+    windowCreate.transparent = transparent;
+    windowCreate.captionButtonsEnabled = captions != 0;
     initialUrl = *url;
     return CreateBrowserWindow(windowCreate);
 }
@@ -1539,12 +1586,14 @@ CefRefPtr<Client> HandleWindowCreateInternal(PacketReader& reader, std::string& 
 void HandleWindowCreate(PacketReader& reader, ipc::Reply reply)
 {
     std::string url;
+    std::string error = "Failed to create the window.";
+    ipc::StatusCode status = ipc::StatusCode::Error;
     IPC::Singleton.BeginAnnounceHold();
-    CefRefPtr<Client> client = HandleWindowCreateInternal(reader, url);
+    CefRefPtr<Client> client = HandleWindowCreateInternal(reader, url, status, error);
     if (!client)
     {
         IPC::Singleton.EndAnnounceHold();
-        reply.Fail(ipc::StatusCode::Error, "Failed to create the window.");
+        reply.Fail(status, error);
         return;
     }
 
@@ -1607,6 +1656,7 @@ ipc::StatusCode HandleWindowMaximize(PacketReader& reader, PacketWriter& writer)
     {
         CefRefPtr<CefWindow> window = browserView->GetWindow();
         window->Maximize();
+        click_through::OnWindowStateChanged(browser);
     }
     else
     {
@@ -1634,6 +1684,7 @@ ipc::StatusCode HandleWindowMinimize(PacketReader& reader, PacketWriter& writer)
     {
         CefRefPtr<CefWindow> window = browser_view->GetWindow();
         window->Minimize();
+        click_through::OnWindowStateChanged(browser);
     }
     else
     {
@@ -1661,6 +1712,7 @@ ipc::StatusCode HandleWindowRestore(PacketReader& reader, PacketWriter& writer)
     {
         CefRefPtr<CefWindow> window = browser_view->GetWindow();
         window->Restore();
+        click_through::OnWindowStateChanged(browser);
     }
     else
     {
@@ -1688,6 +1740,7 @@ ipc::StatusCode HandleWindowShow(PacketReader& reader, PacketWriter& writer)
     {
         CefRefPtr<CefWindow> window = browser_view->GetWindow();
         window->Show();
+        click_through::OnWindowStateChanged(browser);
     }
     else
     {
@@ -1715,6 +1768,7 @@ ipc::StatusCode HandleWindowHide(PacketReader& reader, PacketWriter& writer)
     {
         CefRefPtr<CefWindow> window = browser_view->GetWindow();
         window->Hide();
+        click_through::OnWindowStateChanged(browser);
     }
     else
     {
@@ -1803,6 +1857,21 @@ ipc::StatusCode HandleWindowSetAlwaysOnTop(PacketReader& reader, PacketWriter& w
         shared::PlatformSetAlwaysOnTop(browser, *alwaysOnTop);
     }
     return ipc::StatusCode::Ok;
+}
+
+ipc::StatusCode HandleWindowSetClickThrough(PacketReader& reader, PacketWriter& writer)
+{
+    std::optional<int32_t> identifier = reader.read<int32_t>();
+    std::optional<uint8_t> mode = reader.read<uint8_t>();
+    if (!identifier || !mode || *mode > static_cast<uint8_t>(click_through::Mode::Content) || reader.remainingSize() != 0)
+        return ipc::StatusCode::InvalidRequest;
+    CefRefPtr<CefBrowser> browser = ClientManager::GetInstance()->AcquirePointer(*identifier);
+    if (!browser)
+        return ipc::StatusCode::NotFound;
+    if (justcef_view::IsEmbeddedBrowser(browser))
+        return ipc::StatusCode::Unsupported;
+    auto* client = static_cast<Client*>(browser->GetHost()->GetClient().get());
+    return click_through::SetMode(browser, static_cast<click_through::Mode>(*mode), client && client->settings.resizable);
 }
 
 ipc::StatusCode HandleWindowSetFullscreen(PacketReader& reader, PacketWriter& writer)
@@ -2650,40 +2719,6 @@ ipc::StatusCode HandleWindowGetSize(PacketReader& reader, PacketWriter& writer)
     return ipc::StatusCode::Ok;
 }
 
-ipc::StatusCode HandleWindowSetCaptionButtonRegions(PacketReader& reader, PacketWriter& writer)
-{
-    CEF_REQUIRE_UI_THREAD();
-    const auto identifier = reader.read<int32_t>();
-    const auto count = reader.read<uint32_t>();
-    if (!identifier || !count || *count > 3 || reader.remainingSize() != *count * 17)
-        return ipc::StatusCode::InvalidRequest;
-    std::array<CefRect, 3> regions{};
-    uint8_t seen = 0;
-    for (uint32_t i = 0; i < *count; ++i)
-    {
-        const auto x = reader.read<int32_t>();
-        const auto y = reader.read<int32_t>();
-        const auto width = reader.read<int32_t>();
-        const auto height = reader.read<int32_t>();
-        const auto role = reader.read<uint8_t>();
-        if (!x || !y || !width || !height || !role || *role < 1 || *role > 3 || (seen & (1u << *role)) || *width <= 0 || *height <= 0 || int64_t(*x) + *width > INT32_MAX ||
-            int64_t(*y) + *height > INT32_MAX)
-            return ipc::StatusCode::InvalidRequest;
-        const CefRect rect(*x, *y, *width, *height);
-        for (const auto& other : regions)
-            if (!other.IsEmpty() && rect.x < int64_t(other.x) + other.width && other.x < int64_t(rect.x) + rect.width && rect.y < int64_t(other.y) + other.height &&
-                other.y < int64_t(rect.y) + rect.height)
-                return ipc::StatusCode::InvalidRequest;
-        regions[*role - 1] = rect;
-        seen |= 1u << *role;
-    }
-    auto browser = ClientManager::GetInstance()->AcquirePointer(*identifier);
-    if (!browser)
-        return ipc::StatusCode::NotFound;
-    auto* client = static_cast<Client*>(browser->GetHost()->GetClient().get());
-    return client->SetCaptionButtonRegions(browser, regions);
-}
-
 ipc::StatusCode HandleWindowSetNextDragFiles(PacketReader& reader, PacketWriter& writer)
 {
     CEF_REQUIRE_UI_THREAD();
@@ -2714,50 +2749,6 @@ ipc::StatusCode HandleWindowSetNextDragFiles(PacketReader& reader, PacketWriter&
     if (!browser)
         return ipc::StatusCode::NotFound;
     return static_cast<Client*>(browser->GetHost()->GetClient().get())->SetNextDragFiles(browser, std::move(paths));
-}
-
-ipc::StatusCode HandleWindowSetDraggableRegions(PacketReader& reader, PacketWriter& writer)
-{
-    CEF_REQUIRE_UI_THREAD();
-    const auto identifier = reader.read<int32_t>();
-    const auto has_override = reader.read<uint8_t>();
-    if (!identifier || !has_override || *has_override > 1)
-        return ipc::StatusCode::InvalidRequest;
-
-    std::optional<std::vector<CefDraggableRegion>> regions;
-    if (*has_override)
-    {
-        const auto count = reader.read<uint32_t>();
-        constexpr uint32_t kMaxRegions = 4096;
-        constexpr size_t kRegionBytes = 4 * sizeof(int32_t) + 1;
-        if (!count || *count > kMaxRegions || reader.remainingSize() != *count * kRegionBytes)
-            return ipc::StatusCode::InvalidRequest;
-        regions.emplace();
-        regions->reserve(*count);
-        for (uint32_t i = 0; i < *count; ++i)
-        {
-            const auto x = reader.read<int32_t>();
-            const auto y = reader.read<int32_t>();
-            const auto width = reader.read<int32_t>();
-            const auto height = reader.read<int32_t>();
-            const auto draggable = reader.read<uint8_t>();
-            if (!x || !y || !width || !height || !draggable || *draggable > 1 || *width <= 0 || *height <= 0 || int64_t(*x) + *width > (std::numeric_limits<int32_t>::max)() ||
-                int64_t(*y) + *height > (std::numeric_limits<int32_t>::max)())
-                return ipc::StatusCode::InvalidRequest;
-            CefDraggableRegion region;
-            region.bounds = CefRect(*x, *y, *width, *height);
-            region.draggable = *draggable;
-            regions->push_back(region);
-        }
-    }
-    if (reader.remainingSize() != 0)
-        return ipc::StatusCode::InvalidRequest;
-
-    auto browser = ClientManager::GetInstance()->AcquirePointer(*identifier);
-    if (!browser)
-        return ipc::StatusCode::NotFound;
-    auto* client = static_cast<Client*>(browser->GetHost()->GetClient().get());
-    return client->SetDraggableRegions(browser, regions);
 }
 
 ipc::StatusCode HandleWindowSetSize(PacketReader& reader, PacketWriter& writer)
@@ -3051,6 +3042,6 @@ void IPC::NotifyDownloadUpdated(int browserId, CefRefPtr<CefDictionaryValue> det
     value->SetDictionary(detail);
     PacketWriter writer;
     writer.write<int32_t>(browserId);
-    writer.writeSizePrefixedString(CefWriteJSON(value, JSON_WRITER_DEFAULT));
+    writer.writeSizePrefixedString(CefWriteJSON(value, JSON_WRITER_OMIT_DOUBLE_TYPE_PRESERVATION));
     Notify(OpcodeClientNotification::WindowDownloadUpdated, writer);
 }

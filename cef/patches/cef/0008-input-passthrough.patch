@@ -1,0 +1,322 @@
+diff --git a/include/views/cef_window.h b/include/views/cef_window.h
+index 7f9253e..4ca447c 100644
+--- a/include/views/cef_window.h
++++ b/include/views/cef_window.h
+@@ -342,6 +342,20 @@ class CefWindow : public CefPanel {
+   /*--cef()--*/
+   virtual void SendKeyPress(int key_code, uint32_t event_flags) = 0;
+
++#if CEF_API_ADDED(CEF_EXPERIMENTAL)
++  ///
++  ///
++  ///
++  /*--cef(added=experimental)--*/
++  virtual void SetMouseInputPassthrough(bool passthrough) = 0;
++
++  ///
++  ///
++  ///
++  /*--cef(added=experimental,optional_param=region)--*/
++  virtual bool SetMouseInputRegion(const std::vector<CefRect>& region) = 0;
++#endif
++
+   ///
+   /// Simulate a mouse move. The mouse cursor will be moved to the specified
+   /// (screen_x, screen_y) position. This method is exposed primarily for
+diff --git a/libcef/browser/views/view_util.h b/libcef/browser/views/view_util.h
+index c6228bb..1747b02 100644
+--- a/libcef/browser/views/view_util.h
++++ b/libcef/browser/views/view_util.h
+@@ -7,10 +7,12 @@
+ #pragma once
+
+ #include <optional>
++#include <vector>
+
+ #include "cef/include/views/cef_view.h"
+ #include "cef/include/views/cef_window.h"
+ #include "ui/color/color_id.h"
++#include "ui/gfx/geometry/rect.h"
+ #include "ui/gfx/native_ui_types.h"
+ #include "ui/views/view.h"
+
+@@ -186,6 +188,11 @@ void SetColor(views::View* view, ui::ColorId id, SkColor color);
+ std::optional<SkColor> GetBackgroundColor(const views::View* view,
+                                           bool allow_transparent);
+
++void SetMouseInputPassthrough(views::Widget* widget, bool passthrough);
++
++bool SetMouseInputRegion(views::Widget* widget,
++                         std::vector<gfx::Rect> region);
++
+ // Returns true if dark theme should be used for |widget|.
+ bool ShouldUseDarkTheme(views::Widget* widget);
+
+diff --git a/libcef/browser/views/view_util_aura.cc b/libcef/browser/views/view_util_aura.cc
+index a0c3582..1c8fc6a 100644
+--- a/libcef/browser/views/view_util_aura.cc
++++ b/libcef/browser/views/view_util_aura.cc
+@@ -17,8 +17,82 @@
+ #include "ui/views/win/hwnd_util.h"
+ #endif
+
++#if BUILDFLAG(IS_LINUX)
++#include "ui/views/widget/desktop_aura/desktop_window_tree_host_linux.h"
++#endif
++
+ namespace view_util {
+
++namespace {
++
++#if BUILDFLAG(IS_WIN)
++constexpr wchar_t kPassthroughStyles[] = L"CEF.PassthroughStyles";
++#endif
++
++#if BUILDFLAG(IS_LINUX)
++views::DesktopWindowTreeHostLinux* GetLinuxHost(views::Widget* widget) {
++  aura::Window* window = widget->GetNativeWindow();
++  if (!window || !window->GetHost()) {
++    return nullptr;
++  }
++  return static_cast<views::DesktopWindowTreeHostLinux*>(
++      views::DesktopWindowTreeHostPlatform::GetHostForWidget(
++          window->GetHost()->GetAcceleratedWidget()));
++}
++#endif
++
++}
++
++void SetMouseInputPassthrough(views::Widget* widget, bool passthrough) {
++#if BUILDFLAG(IS_WIN)
++  HWND hwnd = views::HWNDForWidget(widget);
++  if (!hwnd) {
++    return;
++  }
++  const auto added = reinterpret_cast<intptr_t>(
++      ::GetProp(hwnd, kPassthroughStyles));
++  if (passthrough == (added != 0)) {
++    return;
++  }
++  ::SetLastError(ERROR_SUCCESS);
++  const LONG style = ::GetWindowLong(hwnd, GWL_EXSTYLE);
++  if (!style && ::GetLastError() != ERROR_SUCCESS) {
++    return;
++  }
++  constexpr LONG mask = WS_EX_LAYERED | WS_EX_TRANSPARENT;
++  const LONG change = passthrough ? (mask & ~style) : static_cast<LONG>(added);
++  if (passthrough &&
++      (!change || !::SetProp(hwnd, kPassthroughStyles,
++                             reinterpret_cast<HANDLE>(static_cast<intptr_t>(change))))) {
++    return;
++  }
++  ::SetLastError(ERROR_SUCCESS);
++  const LONG previous = ::SetWindowLong(
++      hwnd, GWL_EXSTYLE, passthrough ? style | change : style & ~change);
++  const bool success = previous || ::GetLastError() == ERROR_SUCCESS;
++  if (passthrough != success) {
++    ::RemoveProp(hwnd, kPassthroughStyles);
++  }
++#elif BUILDFLAG(IS_LINUX)
++  if (auto* host = GetLinuxHost(widget)) {
++    host->SetInputRegionOverride(
++        passthrough ? std::optional<std::vector<gfx::Rect>>(std::in_place)
++                    : std::nullopt);
++  }
++#endif
++}
++
++bool SetMouseInputRegion(views::Widget* widget,
++                         std::vector<gfx::Rect> region) {
++#if BUILDFLAG(IS_LINUX)
++  if (auto* host = GetLinuxHost(widget)) {
++    host->SetInputRegionOverride(std::move(region));
++    return true;
++  }
++#endif
++  return false;
++}
++
+ gfx::NativeWindow GetNativeWindow(views::Widget* widget) {
+   if (widget) {
+     return widget->GetNativeWindow();
+diff --git a/libcef/browser/views/view_util_mac.mm b/libcef/browser/views/view_util_mac.mm
+index 4a6f4df..d029c72 100644
+--- a/libcef/browser/views/view_util_mac.mm
++++ b/libcef/browser/views/view_util_mac.mm
+@@ -12,6 +12,16 @@
+
+ namespace view_util {
+
++void SetMouseInputPassthrough(views::Widget* widget, bool passthrough) {
++  NSWindow* window = widget->GetNativeWindow().GetNativeNSWindow();
++  [window setIgnoresMouseEvents:passthrough];
++}
++
++bool SetMouseInputRegion(views::Widget* widget,
++                         std::vector<gfx::Rect> region) {
++  return false;
++}
++
+ namespace {
+
+ constexpr char kNativeHostViewKey[] = "CefNativeHostViewKey";
+diff --git a/libcef/browser/views/window_impl.cc b/libcef/browser/views/window_impl.cc
+index e8680a6..e97eb5c 100644
+--- a/libcef/browser/views/window_impl.cc
++++ b/libcef/browser/views/window_impl.cc
+@@ -649,6 +649,26 @@ CefWindowHandle CefWindowImpl::GetWindowHandle() {
+   return view_util::GetWindowHandle(widget_);
+ }
+
++void CefWindowImpl::SetMouseInputPassthrough(bool passthrough) {
++  CEF_REQUIRE_VALID_RETURN_VOID();
++  if (widget_) {
++    view_util::SetMouseInputPassthrough(widget_, passthrough);
++  }
++}
++
++bool CefWindowImpl::SetMouseInputRegion(const std::vector<CefRect>& region) {
++  CEF_REQUIRE_VALID_RETURN(false);
++  if (!widget_) {
++    return false;
++  }
++  std::vector<gfx::Rect> rects;
++  rects.reserve(region.size());
++  for (const auto& rect : region) {
++    rects.emplace_back(rect.x, rect.y, rect.width, rect.height);
++  }
++  return view_util::SetMouseInputRegion(widget_, std::move(rects));
++}
++
+ #if BUILDFLAG(IS_OZONE)
+ void CefWindowImpl::EnsureEventGenerator(const gfx::Point& screen_point) {
+   // Find the window at the given screen coordinates. This handles cases where
+diff --git a/libcef/browser/views/window_impl.h b/libcef/browser/views/window_impl.h
+index 5994ede..fef909b 100644
+--- a/libcef/browser/views/window_impl.h
++++ b/libcef/browser/views/window_impl.h
+@@ -92,6 +92,8 @@ class CefWindowImpl
+       const std::vector<CefDraggableRegion>& regions) override;
+   CefWindowHandle GetWindowHandle() override;
+   void SendKeyPress(int key_code, uint32_t event_flags) override;
++  void SetMouseInputPassthrough(bool passthrough) override;
++  bool SetMouseInputRegion(const std::vector<CefRect>& region) override;
+   void SendMouseMove(int screen_x, int screen_y) override;
+   void SendMouseEvents(cef_mouse_button_type_t button,
+                        bool mouse_down,
+diff --git a/patch/patch.cfg b/patch/patch.cfg
+index 39cd9e4..2b6629e 100644
+--- a/patch/patch.cfg
++++ b/patch/patch.cfg
+@@ -155,6 +155,9 @@ patches = [
+   {
+     'name': 'justcef_native_transparency',
+   },
++  {
++    'name': 'justcef_input_passthrough',
++  },
+   {
+     # Allow specification of a custom WebContentsView.
+     # https://github.com/chromiumembedded/cef/issues/1257
+diff --git a/patch/patches/justcef_input_passthrough.patch b/patch/patches/justcef_input_passthrough.patch
+new file mode 100644
+index 0000000..9810d24
+--- /dev/null
++++ b/patch/patches/justcef_input_passthrough.patch
+@@ -0,0 +1,96 @@
++diff --git ui/ozone/platform/wayland/host/wayland_toplevel_window.cc ui/ozone/platform/wayland/host/wayland_toplevel_window.cc
++--- ui/ozone/platform/wayland/host/wayland_toplevel_window.cc
+++++ ui/ozone/platform/wayland/host/wayland_toplevel_window.cc
++@@ -500,6 +500,9 @@ void WaylandToplevelWindow::SetInputRegion(
++     std::optional<std::vector<gfx::Rect>> region_px) {
++   input_region_px_ = region_px;
++   root_surface()->set_input_region(region_px);
+++  if (root_surface()->ApplyPendingState().value_or(false)) {
+++    root_surface()->Commit(true);
+++  }
++ }
++
++ void WaylandToplevelWindow::UpdateWindowScale(bool update_bounds) {
++diff --git ui/views/widget/desktop_aura/desktop_window_tree_host_linux.cc ui/views/widget/desktop_aura/desktop_window_tree_host_linux.cc
++--- ui/views/widget/desktop_aura/desktop_window_tree_host_linux.cc
+++++ ui/views/widget/desktop_aura/desktop_window_tree_host_linux.cc
++@@ -194,7 +194,38 @@ base::OnceClosure DesktopWindowTreeHostLinux::DisableEventListening() {
++                         weak_factory_.GetWeakPtr());
++ }
++
+++void DesktopWindowTreeHostLinux::SetInputRegionOverride(
+++    std::optional<std::vector<gfx::Rect>> region_dip) {
+++  input_region_override_dip_ = std::move(region_dip);
+++  if (!ApplyInputRegionOverride()) {
+++    UpdateFrameHints();
+++  }
+++}
+++
+++bool DesktopWindowTreeHostLinux::ApplyInputRegionOverride() {
+++  if (!input_region_override_dip_ || !platform_window()) {
+++    return false;
+++  }
+++  const float scale = device_scale_factor();
+++  std::vector<gfx::Rect> region_px;
+++  for (const gfx::Rect& rect : *input_region_override_dip_) {
+++    const gfx::Rect rect_px = gfx::ScaleToEnclosingRect(rect, scale);
+++    if (!rect_px.IsEmpty()) {
+++      region_px.push_back(rect_px);
+++    }
+++  }
+++  if (region_px.empty()) {
+++    region_px.emplace_back();
+++  }
+++  platform_window()->SetInputRegion(std::move(region_px));
+++  return true;
+++}
+++
++ void DesktopWindowTreeHostLinux::UpdateFrameHints() {
+++  if (ApplyInputRegionOverride()) {
+++    UpdateFrameRegions();
+++    return;
+++  }
++   if (!GetContentWindow()->targeter()) {
++     platform_window()->SetInputRegion(std::nullopt);
++   } else {
++@@ -292,7 +323,8 @@ void DesktopWindowTreeHostLinux::UpdateFrameRegions() {
++
++   // Set the input region to exclude the outer shadow while preserving
++   // the resize band.
++-  if (platform_window()->CanSetDecorationInsets() &&
+++  if (!input_region_override_dip_ &&
+++      platform_window()->CanSetDecorationInsets() &&
++       views::Widget::IsWindowCompositingSupported()) {
++     if (frame_insets.IsEmpty()) {
++       window->SetInputRegion(std::nullopt);
++diff --git ui/views/widget/desktop_aura/desktop_window_tree_host_linux.h ui/views/widget/desktop_aura/desktop_window_tree_host_linux.h
++--- ui/views/widget/desktop_aura/desktop_window_tree_host_linux.h
+++++ ui/views/widget/desktop_aura/desktop_window_tree_host_linux.h
++@@ -6,6 +6,7 @@
++ #define UI_VIEWS_WIDGET_DESKTOP_AURA_DESKTOP_WINDOW_TREE_HOST_LINUX_H_
++
++ #include <memory>
+++#include <optional>
++ #include <string>
++ #include <vector>
++
++@@ -67,6 +68,8 @@ class VIEWS_EXPORT DesktopWindowTreeHostLinux
++   // touches and clearing tracked mouse button state on the host window.
++   base::OnceClosure DisableEventListening();
++
+++  void SetInputRegionOverride(std::optional<std::vector<gfx::Rect>> region_dip);
+++
++   // Sets hints for the WM/compositor that reflect the extents of the
++   // client-drawn shadow.
++   virtual void UpdateFrameHints();
++@@ -133,6 +136,10 @@ class VIEWS_EXPORT DesktopWindowTreeHostLinux
++   void CreateNonClientEventFilter();
++   void DestroyNonClientEventFilter();
++
+++  bool ApplyInputRegionOverride();
+++
+++  std::optional<std::vector<gfx::Rect>> input_region_override_dip_;
+++
++   // Sets the opaque and input regions for the window based on
++   // FrameViewLinux decorations.
++   void UpdateFrameRegions();

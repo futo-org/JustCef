@@ -1,0 +1,41 @@
+diff --git a/patch/patch.cfg b/patch/patch.cfg
+index 2b6629e..30ad056 100644
+--- a/patch/patch.cfg
++++ b/patch/patch.cfg
+@@ -39,6 +39,9 @@ patches = [
+     # https://bugs.chromium.org/p/chromium/issues/detail?id=1420723
+     'name': 'gn_config',
+   },
++  {
++    'name': 'justcef_tab_group_feedback',
++  },
+   {
+     # Patches that must be applied after `gclient sync --nohooks` and before
+     # `gclient runhooks`.
+diff --git a/patch/patches/justcef_tab_group_feedback.patch b/patch/patches/justcef_tab_group_feedback.patch
+new file mode 100644
+index 0000000..212133b
+--- /dev/null
++++ b/patch/patches/justcef_tab_group_feedback.patch
+@@ -0,0 +1,21 @@
++diff --git chrome/browser/ui/tabs/saved_tab_groups/shared_tab_group_feedback_controller.cc chrome/browser/ui/tabs/saved_tab_groups/shared_tab_group_feedback_controller.cc
++--- chrome/browser/ui/tabs/saved_tab_groups/shared_tab_group_feedback_controller.cc
+++++ chrome/browser/ui/tabs/saved_tab_groups/shared_tab_group_feedback_controller.cc
++@@ -59,6 +59,7 @@ void SharedTabGroupFeedbackController::Init() {
++
++ void SharedTabGroupFeedbackController::TearDown() {
++   browser_->GetTabStripModel()->RemoveObserver(this);
+++  tab_group_sync_observer_.Reset();
++   browser_ = nullptr;
++ }
++
++@@ -85,6 +86,9 @@ void SharedTabGroupFeedbackController::UpdateFeedbackButtonVisibility(
++ }
++
++ void SharedTabGroupFeedbackController::MaybeShowFeedbackActionInToolbar() {
+++  if (!browser_ || !browser_->GetTabStripModel()->group_model()) {
+++    return;
+++  }
++   // Show the feedback button if there are any shared tab groups open.
++   bool should_show_button = false;
++   std::vector<TabGroupId> local_group_ids =

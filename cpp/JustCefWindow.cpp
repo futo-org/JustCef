@@ -673,6 +673,11 @@ asio::awaitable<void> JustCefWindow::SetAlwaysOnTopAsync(bool always_on_top)
     return CallProcess(command_target_, &WindowCommandTarget::WindowSetAlwaysOnTopAsync, Identifier(), always_on_top);
 }
 
+asio::awaitable<void> JustCefWindow::SetClickThroughAsync(ClickThroughMode mode)
+{
+    return CallProcess(command_target_, &WindowCommandTarget::WindowSetClickThroughAsync, Identifier(), mode);
+}
+
 asio::awaitable<void> JustCefBrowser::LoadUrlAsync(std::string url)
 {
     return LoadUrl(command_target_, shared_, Identifier(), std::move(url), false);
@@ -701,16 +706,6 @@ asio::awaitable<void> JustCefWindow::SetSizeAsync(int width, int height)
 asio::awaitable<void> JustCefWindow::SetNextDragFilesAsync(std::vector<std::string> paths)
 {
     return CallProcess(command_target_, &WindowCommandTarget::WindowSetNextDragFilesAsync, Identifier(), std::move(paths));
-}
-
-asio::awaitable<void> JustCefWindow::SetDraggableRegionsAsync(std::optional<std::vector<DraggableRegion>> regions)
-{
-    return CallProcess(command_target_, &WindowCommandTarget::WindowSetDraggableRegionsAsync, Identifier(), std::move(regions));
-}
-
-asio::awaitable<void> JustCefWindow::SetCaptionButtonRegionsAsync(std::vector<CaptionButtonRegion> regions)
-{
-    return CallProcess(command_target_, &WindowCommandTarget::WindowSetCaptionButtonRegionsAsync, Identifier(), std::move(regions));
 }
 
 asio::awaitable<Size> JustCefWindow::GetSizeAsync()
@@ -796,11 +791,33 @@ asio::awaitable<void> JustCefBrowser::StartDownloadAsync(std::string url)
     co_await CallProcess(command_target_, &WindowCommandTarget::WindowBrowserCommandAsync, Identifier(), std::string("download"), options);
 }
 
-asio::awaitable<void> JustCefBrowser::ControlDownloadAsync(std::uint32_t id, std::string action)
+DownloadUpdate JustCefBrowser::ParseDownloadUpdate(const std::string& json)
 {
-    if (action != "cancel" && action != "pause" && action != "resume")
-        throw std::invalid_argument("Expected cancel, pause, or resume.");
-    const auto options = nlohmann::json{{"id", id}, {"action", action}}.dump();
+    const auto value = nlohmann::json::parse(json);
+    return {value.at("id").get<std::uint32_t>(), value.value("url", ""), value.value("path", ""),
+            value.value("receivedBytes", std::int64_t{0}), value.value("totalBytes", std::int64_t{0}),
+            value.value("percent", -1), value.value("complete", false), value.value("canceled", false),
+            value.value("inProgress", false), value.value("interrupted", false), value.value("interruptReason", 0), value.value("paused", false)};
+}
+
+asio::awaitable<void> JustCefBrowser::ControlDownloadAsync(std::uint32_t id, DownloadAction action)
+{
+    const char* name;
+    switch (action)
+    {
+    case DownloadAction::Pause:
+        name = "pause";
+        break;
+    case DownloadAction::Resume:
+        name = "resume";
+        break;
+    case DownloadAction::Cancel:
+        name = "cancel";
+        break;
+    default:
+        throw std::invalid_argument("Invalid download action.");
+    }
+    const auto options = nlohmann::json{{"id", id}, {"action", name}}.dump();
     co_await CallProcess(command_target_, &WindowCommandTarget::WindowBrowserCommandAsync, Identifier(), std::string("downloadControl"), options);
 }
 
@@ -809,10 +826,10 @@ asio::awaitable<MediaPermissionSettings> JustCefBrowser::GetMediaPermissionsAsyn
     const auto options = nlohmann::json{{"origin", origin}, {"topLevelOrigin", top_level_origin.value_or(origin)}}.dump();
     const auto json = co_await CallProcess(command_target_, &WindowCommandTarget::WindowBrowserCommandAsync, Identifier(), std::string("permission"), options);
     const auto value = nlohmann::json::parse(json);
-    co_return MediaPermissionSettings{value.at("microphone").get<int>(), value.at("camera").get<int>()};
+    co_return MediaPermissionSettings{value.at("microphone").get<PermissionSetting>(), value.at("camera").get<PermissionSetting>()};
 }
 
-asio::awaitable<void> JustCefBrowser::SetMediaPermissionsAsync(std::string origin, int permissions, int value, std::optional<std::string> top_level_origin)
+asio::awaitable<void> JustCefBrowser::SetMediaPermissionsAsync(std::string origin, MediaPermission permissions, PermissionSetting value, std::optional<std::string> top_level_origin)
 {
     const auto options = nlohmann::json{{"origin", origin}, {"topLevelOrigin", top_level_origin.value_or(origin)}, {"permissions", permissions}, {"value", value}}.dump();
     co_await CallProcess(command_target_, &WindowCommandTarget::WindowBrowserCommandAsync, Identifier(), std::string("permission"), options);

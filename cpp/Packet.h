@@ -80,11 +80,10 @@ enum class OpcodeController : uint8_t
     WindowRemoveDomainToProxy = 55,
     WindowGetZoom = 56,
     WindowBridgeRpc = 57,
-    WindowSetDraggableRegions = 58,
-    WindowSetCaptionButtonRegions = 59,
     GetRuntimeInfo = 60,
     WindowSetNextDragFiles = 61,
-    WindowBrowserCommand = 62
+    WindowBrowserCommand = 62,
+    WindowSetClickThrough = 63
 };
 
 // Notifications from controller

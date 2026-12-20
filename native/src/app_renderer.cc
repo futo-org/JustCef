@@ -1,5 +1,7 @@
 #include "app_factory.h"
 #include "bridge.h"
+#include "caption_buttons.h"
+#include "click_through_renderer.h"
 #include "custom_schemes.h"
 #include "justcef_view_renderer.h"
 #include "steam.h"
@@ -21,6 +23,11 @@ public:
         }
 
         ++browser_references_[browser->GetIdentifier()];
+
+        if (extra_info && extra_info->HasKey(kCaptionButtonsEnabled) && extra_info->GetBool(kCaptionButtonsEnabled))
+            caption_browsers_.insert(browser->GetIdentifier());
+        else
+            caption_browsers_.erase(browser->GetIdentifier());
 
         if (IsBridgeEnabled(extra_info))
         {
@@ -57,8 +64,10 @@ public:
 
         bridge_enabled_browsers_.erase(browser->GetIdentifier());
         views_enabled_browsers_.erase(browser->GetIdentifier());
+        caption_browsers_.erase(browser->GetIdentifier());
         ClearBridgeState(browser);
         ClearViewState(browser);
+        ClearClickThroughState(browser);
     }
 
     void OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) override
@@ -67,6 +76,9 @@ public:
         {
             return;
         }
+
+        if (caption_browsers_.count(browser->GetIdentifier()) && context->IsSame(frame->GetV8Context()))
+            InstallCaptionButtons(context);
 
         if (views_enabled_browsers_.find(browser->GetIdentifier()) != views_enabled_browsers_.end())
         {
@@ -87,6 +99,8 @@ public:
         {
             return;
         }
+
+        ReleaseClickThroughContext(browser, context);
 
         if (views_enabled_browsers_.find(browser->GetIdentifier()) != views_enabled_browsers_.end())
         {
@@ -109,6 +123,11 @@ public:
         }
 
         if (HandleViewProcessMessage(browser, frame, message))
+        {
+            return true;
+        }
+
+        if (HandleClickThroughProcessMessage(browser, frame, message))
         {
             return true;
         }
@@ -160,6 +179,7 @@ public:
     }
 
 private:
+    std::unordered_set<int> caption_browsers_;
     std::unordered_set<int> bridge_enabled_browsers_;
     std::unordered_set<int> views_enabled_browsers_;
     std::unordered_map<int, int> browser_references_;

@@ -84,11 +84,13 @@ run_build() {
       arch_arg="--x64-build"
       target_cpu="x64"
       cef_enable_amd64=1
+      cef_enable_arm64=
       ;;
     arm64)
       arch_arg="--arm64-build"
       target_cpu="arm64"
       cef_enable_amd64=
+      cef_enable_arm64=1
       ;;
     *)
       usage
@@ -103,6 +105,7 @@ run_build() {
   fi
 
   CEF_ENABLE_AMD64="${cef_enable_amd64}" \
+  CEF_ENABLE_ARM64="${cef_enable_arm64}" \
   GN_DEFINES="${gn_defines_arch}" \
   "${PYTHON}" "${REPO_ROOT}/automate/automate-git.py" \
     --branch="${CEF_BRANCH}" \

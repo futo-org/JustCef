@@ -1,11 +1,13 @@
 #include "client.h"
 #include "browser_features.h"
+#include "click_through.h"
 #include "custom_schemes.h"
 #include "include/cef_command_ids.h"
 #include "include/internal/cef_types_wrappers.h"
 #include "justcef_view_client.h"
 
 #include "bridge.h"
+#include "caption_buttons.h"
 #include "include/cef_command_line.h"
 #include "include/cef_parser.h"
 #include "include/views/cef_browser_view.h"
@@ -23,7 +25,9 @@
 #include "steam.h"
 
 #include <cctype>
+#include <cmath>
 #include <cstring>
+#include <limits>
 
 #ifdef _WIN32
 typedef HRESULT(WINAPI* DwmSetWindowAttributeProc)(HWND, DWORD, LPCVOID, DWORD);
@@ -360,6 +364,7 @@ bool Client::OnBeforePopup(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> fr
         return true;
     }
     extra_info = CreateBridgeExtraInfo(false, extra_info);
+    browserSettings.windowed_transparency_enabled = false;
     auto popupClient = new Client(MakeViewPopupSettings(settings));
     CopyPopupRouting(*popupClient);
     popupClient->popupParentId = browser->GetIdentifier();
@@ -372,6 +377,7 @@ void Client::OnBeforeDevToolsPopup(CefRefPtr<CefBrowser> browser, CefWindowInfo&
                                    CefRefPtr<CefDictionaryValue>& extra_info, bool* use_default_window)
 {
     extra_info = CreateBridgeExtraInfo(false, extra_info);
+    browserSettings.windowed_transparency_enabled = false;
 }
 
 void Client::TrackBrowser(CefRefPtr<CefBrowser> browser)
@@ -479,6 +485,7 @@ void Client::OnBeforeClose(CefRefPtr<CefBrowser> browser)
 
     CEF_REQUIRE_UI_THREAD();
     shared::CancelPendingFileDialogs(browser->GetIdentifier());
+    click_through::OnBrowserClosed(browser->GetIdentifier());
 
 #if _WIN32
     for (auto it = hwndMap.begin(); it != hwndMap.end(); ++it)
@@ -540,6 +547,7 @@ void Client::OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> fram
         for (auto& [id, callback] : callbacks)
             callback(false, "{\"error\":\"Document navigated\"}");
         ClearCssDraggableRegions(browser);
+        click_through::ResetDocument(browser);
     }
     IPC::Singleton.NotifyWindowFrameLoadStart(browser, frame);
 }
@@ -1557,6 +1565,15 @@ bool Client::OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefRefPtr<C
     const std::string message_name = message->GetName();
     if (message_name.rfind(kViewMessagePrefix, 0) == 0)
         return justcef_view::HandleHostProcessMessage(browser, frame, message);
+    if (click_through::HandleProcessMessage(browser, message))
+        return true;
+
+    if (message_name == kCaptionMessage)
+    {
+        if (source_process == PID_RENDERER)
+            HandleCaptionMessage(browser, frame, message->GetArgumentList());
+        return true;
+    }
 
     if (message_name == kOskMsg)
     {
@@ -1677,6 +1694,7 @@ void Client::OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser, Terminatio
         for (auto& [id, callback] : callbacks)
             callback(false, "{}");
         ClearCssDraggableRegions(browser);
+        click_through::ResetDocument(browser);
         FailAllBridgeRpcCalls("Bridge RPC failed because the render process terminated.");
         CancelHostCalls();
     }
@@ -1739,30 +1757,58 @@ void Client::OnDraggableRegionsChanged(CefRefPtr<CefBrowser> browser, CefRefPtr<
     ApplyDraggableRegions(browser);
 }
 
-ipc::StatusCode Client::SetDraggableRegions(CefRefPtr<CefBrowser> browser, const std::optional<std::vector<CefDraggableRegion>>& regions)
+void Client::HandleCaptionMessage(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefListValue> args)
 {
     CEF_REQUIRE_UI_THREAD();
-    auto browser_view = CefBrowserView::GetForBrowser(browser);
-    if (!_manageNativeWindow || !IsPrimaryBrowser(browser) || !settings.frameless || !browser_view || !browser_view->GetWindow())
-        return ipc::StatusCode::Unsupported;
+    if (!_manageNativeWindow || !settings.frameless || !settings.captionButtonsEnabled || !IsPrimaryBrowser(browser) || !frame || !frame->IsMain() || !frame->IsValid())
+        return;
+    auto main = browser->GetMainFrame();
+    if (!main || frame->GetIdentifier() != main->GetIdentifier())
+        return;
+    auto view = CefBrowserView::GetForBrowser(browser);
+    auto window = view ? view->GetWindow() : nullptr;
+    if (!window)
+        return;
 
-    _draggableRegionsOverride = regions;
+    if (args->GetSize() == 1 && args->GetType(0) == VTYPE_STRING)
+    {
+        const auto action = args->GetString(0);
+        if (action == "minimize")
+        {
+            window->Minimize();
+            click_through::OnWindowStateChanged(browser);
+        }
+        else if (action == "maximize" && settings.resizable && !window->IsFullscreen())
+        {
+            if (window->IsMaximized())
+                window->Restore();
+            else
+                window->Maximize();
+        }
+        else if (action == "close")
+            browser->GetHost()->CloseBrowser(false);
+        return;
+    }
+
+    if (args->GetSize() != 12)
+        return;
+    const double zoom = std::pow(1.2, browser->GetHost()->GetZoomLevel());
+    std::array<int, 12> edges;
+    for (size_t i = 0; i < edges.size(); ++i)
+    {
+        if (args->GetType(i) != VTYPE_DOUBLE)
+            return;
+        const double value = args->GetDouble(i) * zoom;
+        if (!std::isfinite(value) || value < 0 || value > (std::numeric_limits<int>::max)())
+            return;
+        edges[i] = static_cast<int>(std::round(value));
+    }
+    for (size_t i = 0; i < _captionButtons.size(); ++i)
+    {
+        const auto* p = edges.data() + 4 * i;
+        _captionButtons[i] = p[2] > p[0] && p[3] > p[1] ? CefRect(p[0], p[1], p[2] - p[0], p[3] - p[1]) : CefRect();
+    }
     ApplyDraggableRegions(browser);
-    return ipc::StatusCode::Ok;
-}
-
-ipc::StatusCode Client::SetCaptionButtonRegions(CefRefPtr<CefBrowser> browser, const std::array<CefRect, 3>& regions)
-{
-    CEF_REQUIRE_UI_THREAD();
-    const auto browser_view = CefBrowserView::GetForBrowser(browser);
-    const auto window = browser_view ? browser_view->GetWindow() : nullptr;
-    if (!_manageNativeWindow || !IsPrimaryBrowser(browser) || !settings.frameless || !window)
-        return ipc::StatusCode::Unsupported;
-#if defined(OS_WIN)
-    return window->SetCaptionButtonRegions(regions[0], regions[1], regions[2]) ? ipc::StatusCode::Ok : ipc::StatusCode::Unsupported;
-#else
-    return ipc::StatusCode::Unsupported;
-#endif
 }
 
 void Client::ClearCssDraggableRegions(CefRefPtr<CefBrowser> browser)
@@ -1771,16 +1817,8 @@ void Client::ClearCssDraggableRegions(CefRefPtr<CefBrowser> browser)
     if (!IsPrimaryBrowser(browser))
         return;
     _cssDraggableRegions.clear();
+    _captionButtons = {};
     _nextDragFiles.clear();
-#if defined(OS_WIN)
-    if (_manageNativeWindow && settings.frameless)
-    {
-        auto browser_view = CefBrowserView::GetForBrowser(browser);
-        auto window = browser_view ? browser_view->GetWindow() : nullptr;
-        if (window)
-            window->SetCaptionButtonRegions(CefRect(), CefRect(), CefRect());
-    }
-#endif
     ApplyDraggableRegions(browser);
 }
 
@@ -1795,6 +1833,19 @@ void Client::ApplyDraggableRegions(CefRefPtr<CefBrowser> browser)
         return;
 
     window->SetDraggableRegions(GetWindowDraggableRegions(browser));
+#if defined(OS_WIN)
+    auto buttons = _captionButtons;
+    for (auto& rect : buttons)
+    {
+        CefPoint origin(rect.x, rect.y);
+        if (window->IsFullscreen() || !browser_view->ConvertPointToView(window, origin))
+            rect = CefRect();
+        else
+            rect = CefRect(origin.x, origin.y, rect.width, rect.height);
+    }
+    if (!window->SetCaptionButtonRegions(buttons[0], buttons[1], buttons[2]))
+        window->SetCaptionButtonRegions(CefRect(), CefRect(), CefRect());
+#endif
 }
 
 std::vector<CefDraggableRegion> Client::GetWindowDraggableRegions(CefRefPtr<CefBrowser> browser)
@@ -1807,17 +1858,24 @@ std::vector<CefDraggableRegion> Client::GetWindowDraggableRegions(CefRefPtr<CefB
     if (!window || window->IsFullscreen())
         return {};
 
-    auto regions = _draggableRegionsOverride.value_or(_cssDraggableRegions);
-    if (!_draggableRegionsOverride)
+    auto regions = _cssDraggableRegions;
+    for (const auto& rect : _captionButtons)
     {
-        for (auto& region : regions)
+        if (!rect.IsEmpty())
         {
-            CefPoint origin(region.bounds.x, region.bounds.y);
-            if (!browser_view->ConvertPointToView(window, origin))
-                return {};
-            region.bounds.x = origin.x;
-            region.bounds.y = origin.y;
+            CefDraggableRegion exclusion;
+            exclusion.bounds = rect;
+            exclusion.draggable = false;
+            regions.push_back(exclusion);
         }
+    }
+    for (auto& region : regions)
+    {
+        CefPoint origin(region.bounds.x, region.bounds.y);
+        if (!browser_view->ConvertPointToView(window, origin))
+            return {};
+        region.bounds.x = origin.x;
+        region.bounds.y = origin.y;
     }
     return regions;
 }

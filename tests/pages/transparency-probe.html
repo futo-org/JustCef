@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>JustCef transparency probe</title>
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; }
+  .box { position: absolute; top: 20px; width: 100px; height: 100px; }
+  #opaque { left: 20px; background: #000; }
+  #half { left: 140px; background: rgba(255, 255, 255, 0.5); }
+  #button { left: 260px; background: #0f0; }
+  #glow { left: 260px; top: 140px; height: 40px; background: rgba(0, 0, 255, 0.3); pointer-events: none; }
+</style>
+<div id="opaque" class="box"></div>
+<div id="half" class="box"></div>
+<div id="button" class="box"></div>
+<div id="glow" class="box"></div>
+<script>
+  window.clicks = [];
+  addEventListener('mousedown', (event) => clicks.push(event.target.id || event.target.tagName));
+</script>

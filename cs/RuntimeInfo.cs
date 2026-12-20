@@ -15,4 +15,4 @@ public enum LinuxWindowingBackend : byte
     Wayland = 2
 }
 
-public readonly record struct RuntimeInfo(RuntimeOperatingSystem OperatingSystem, LinuxWindowingBackend? LinuxWindowingBackend);
+public readonly record struct RuntimeInfo(RuntimeOperatingSystem OperatingSystem, LinuxWindowingBackend? LinuxWindowingBackend, bool TransparencySupported);

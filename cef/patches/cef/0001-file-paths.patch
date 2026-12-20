@@ -18,10 +18,10 @@ index 4f6104bff1b9940f964ac9753595e318a442641d..8d3fee7f254e0bceb59e0e24fd29d44d
 
  ///
 diff --git a/libcef/renderer/blink_glue.cc b/libcef/renderer/blink_glue.cc
-index a9a030ef95b247c1e05ecad37de0b73eab8eb373..90d9e667400b180594342dcd16c07fa012e773bf 100644
+index f6bf90e..28d71ca 100644
 --- a/libcef/renderer/blink_glue.cc
 +++ b/libcef/renderer/blink_glue.cc
-@@ -16,6 +16,7 @@
+@@ -18,12 +18,14 @@
  #include "third_party/blink/renderer/bindings/core/v8/sanitize_script_errors.h"
  #include "third_party/blink/renderer/bindings/core/v8/script_evaluation_result.h"
  #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
@@ -29,16 +29,15 @@ index a9a030ef95b247c1e05ecad37de0b73eab8eb373..90d9e667400b180594342dcd16c07fa0
  #include "third_party/blink/renderer/core/dom/document.h"
  #include "third_party/blink/renderer/core/dom/element.h"
  #include "third_party/blink/renderer/core/dom/node.h"
-@@ -23,6 +24,7 @@
+ #include "third_party/blink/renderer/core/editing/serializers/serialization.h"
  #include "third_party/blink/renderer/core/execution_context/execution_context.h"
  #include "third_party/blink/renderer/core/execution_context/execution_context_lifecycle_state_observer.h"
- #include "third_party/blink/renderer/core/exported/web_view_impl.h"
 +#include "third_party/blink/renderer/core/fileapi/file.h"
  #include "third_party/blink/renderer/core/frame/frame_owner.h"
  #include "third_party/blink/renderer/core/frame/local_dom_window.h"
  #include "third_party/blink/renderer/core/frame/local_frame.h"
-@@ -325,4 +327,11 @@ void SetUseExternalPopupMenus(blink::WebView* view, bool value) {
-       .SetUseExternalPopupMenus(value);
+@@ -318,4 +320,11 @@ void StartNavigation(blink::WebLocalFrame* frame,
+       .StartNavigation(frame_load_request, blink::WebFrameLoadType::kStandard);
  }
 
 +blink::WebString GetPathForFile(v8::Isolate* isolate,

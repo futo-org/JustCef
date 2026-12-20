@@ -1,0 +1,941 @@
+diff --git a/include/internal/cef_types.h b/include/internal/cef_types.h
+index 492c3ac..11ea133 100644
+--- a/include/internal/cef_types.h
++++ b/include/internal/cef_types.h
+@@ -765,6 +765,7 @@ typedef struct _cef_browser_settings_t {
+   /// CefBrowserHost::SetAxViewportCollapse.
+   ///
+   cef_state_t ax_viewport_collapse;
++  int windowed_transparency_enabled;
+ #endif
+ } cef_browser_settings_t;
+
+diff --git a/include/internal/cef_types_wrappers.h b/include/internal/cef_types_wrappers.h
+index 6df6c63..0c9a084 100644
+--- a/include/internal/cef_types_wrappers.h
++++ b/include/internal/cef_types_wrappers.h
+@@ -591,6 +591,11 @@ struct CefBrowserSettingsTraits {
+     cef_string_clear(&s->cursive_font_family);
+     cef_string_clear(&s->fantasy_font_family);
+     cef_string_clear(&s->default_encoding);
++#if CEF_API_ADDED(CEF_EXPERIMENTAL)
++    if (CEF_MEMBER_EXISTS(s, windowed_transparency_enabled)) {
++      s->windowed_transparency_enabled = 0;
++    }
++#endif
+   }
+
+   static inline void set(const struct_type* src,
+@@ -647,6 +652,10 @@ struct CefBrowserSettingsTraits {
+     if (CEF_MEMBER_EXISTS(src, ax_viewport_collapse)) {
+       target->ax_viewport_collapse = src->ax_viewport_collapse;
+     }
++    target->windowed_transparency_enabled =
++        CEF_MEMBER_EXISTS(src, windowed_transparency_enabled)
++            ? src->windowed_transparency_enabled
++            : 0;
+ #endif
+   }
+ };
+diff --git a/include/views/cef_window_delegate.h b/include/views/cef_window_delegate.h
+index 0d54d2b..71d3887 100644
+--- a/include/views/cef_window_delegate.h
++++ b/include/views/cef_window_delegate.h
+@@ -154,6 +154,14 @@ class CefWindowDelegate : public CefPanelDelegate {
+   /*--cef()--*/
+   virtual bool IsFrameless(CefRefPtr<CefWindow> window) { return false; }
+
++#if CEF_API_ADDED(CEF_EXPERIMENTAL)
++  ///
++  ///
++  ///
++  /*--cef(added=experimental)--*/
++  virtual bool IsTranslucent(CefRefPtr<CefWindow> window) { return false; }
++#endif
++
+   ///
+   /// Return true if |window| should be created with standard window buttons
+   /// like close, minimize and zoom. This method is only supported on macOS.
+diff --git a/libcef/browser/browser_host_base.cc b/libcef/browser/browser_host_base.cc
+index b6ae757..3ea6162 100644
+--- a/libcef/browser/browser_host_base.cc
++++ b/libcef/browser/browser_host_base.cc
+@@ -1597,8 +1597,11 @@ int CefBrowserHostBase::browser_id() const {
+
+ SkColor CefBrowserHostBase::GetBackgroundColor() const {
+   // Don't use |platform_delegate_| because it's not thread-safe.
++  const bool supports_transparency =
++      IsWindowless() || (is_views_hosted() && IsAlloyStyle() &&
++                         settings_.windowed_transparency_enabled);
+   return CefContext::Get()->GetBackgroundColor(
+-      &settings_, IsWindowless() ? STATE_ENABLED : STATE_DISABLED);
++      &settings_, supports_transparency ? STATE_ENABLED : STATE_DISABLED);
+ }
+
+ content::WebContents* CefBrowserHostBase::GetWebContents() const {
+diff --git a/libcef/browser/browser_platform_delegate_create.cc b/libcef/browser/browser_platform_delegate_create.cc
+index b2f30ae..de8636d 100644
+--- a/libcef/browser/browser_platform_delegate_create.cc
++++ b/libcef/browser/browser_platform_delegate_create.cc
+@@ -67,8 +67,15 @@ std::unique_ptr<CefBrowserPlatformDelegateOsr> CreateOSRDelegate(
+ std::unique_ptr<CefBrowserPlatformDelegate> CefBrowserPlatformDelegate::Create(
+     const CefBrowserCreateParams& create_params) {
+   const bool is_windowless = create_params.IsWindowless();
++  const bool is_views_hosted = create_params.browser_view ||
++                              create_params.popup_with_views_hosted_opener;
++  const bool supports_transparency =
++      is_windowless ||
++      (is_views_hosted && !create_params.IsChromeStyle() &&
++       create_params.settings.windowed_transparency_enabled);
+   const SkColor background_color = CefContext::Get()->GetBackgroundColor(
+-      &create_params.settings, is_windowless ? STATE_ENABLED : STATE_DISABLED);
++      &create_params.settings,
++      supports_transparency ? STATE_ENABLED : STATE_DISABLED);
+
+   if (create_params.IsChromeStyle()) {
+     CefWindowInfo window_info;
+diff --git a/libcef/browser/views/browser_view_impl.cc b/libcef/browser/views/browser_view_impl.cc
+index 720da37..b85f6ab 100644
+--- a/libcef/browser/views/browser_view_impl.cc
++++ b/libcef/browser/views/browser_view_impl.cc
+@@ -407,8 +407,17 @@ void CefBrowserViewImpl::SetPendingBrowserCreateParams(
+ }
+
+ void CefBrowserViewImpl::SetDefaults(const CefBrowserSettings& settings) {
+-  SetBackgroundColor(
+-      CefContext::Get()->GetBackgroundColor(&settings, STATE_DISABLED));
++  const bool supports_transparency =
++      is_alloy_style_ &&
++      CEF_MEMBER_EXISTS(&settings, windowed_transparency_enabled) &&
++      settings.windowed_transparency_enabled;
++  const auto color = CefContext::Get()->GetBackgroundColor(
++      &settings, supports_transparency ? STATE_ENABLED : STATE_DISABLED);
++  if (supports_transparency) {
++    static_cast<CefBrowserViewView*>(root_view())->SetDefaultBackgroundColor(
++        color);
++  }
++  SetBackgroundColor(color);
+ }
+
+ views::View* CefBrowserViewImpl::CreateRootView() {
+diff --git a/libcef/browser/views/view_view.h b/libcef/browser/views/view_view.h
+index 00f8140..6281ff0 100644
+--- a/libcef/browser/views/view_view.h
++++ b/libcef/browser/views/view_view.h
+@@ -6,6 +6,8 @@
+ #define CEF_LIBCEF_BROWSER_VIEWS_VIEW_VIEW_H_
+ #pragma once
+
++#include <optional>
++
+ #include "base/logging.h"
+ #include "base/memory/raw_ptr.h"
+ #include "cef/include/views/cef_view.h"
+@@ -70,6 +72,11 @@ CEF_VIEW_VIEW_T class CefViewView : public ViewsViewClass {
+   // May return nullptr.
+   CefViewDelegateClass* cef_delegate() const { return cef_delegate_; }
+
++  void SetDefaultBackgroundColor(SkColor color) {
++    default_background_color_ = color;
++    ParentClass::SetBackground(views::CreateSolidBackground(color));
++  }
++
+   // Returns the CefView associated with this view. May return nullptr during
+   // CefViewImpl initialization. If callbacks to the CefViewImpl-derived class
+   // are required define an interface that the CefViewImpl-derived class can
+@@ -108,6 +115,7 @@ CEF_VIEW_VIEW_T class CefViewView : public ViewsViewClass {
+
+   // Not owned by this object.
+   raw_ptr<CefViewDelegateClass> cef_delegate_;
++  std::optional<SkColor> default_background_color_;
+ };
+
+ CEF_VIEW_VIEW_T gfx::Size CEF_VIEW_VIEW_D::CalculatePreferredSize(
+@@ -247,10 +255,16 @@ CEF_VIEW_VIEW_T void CEF_VIEW_VIEW_D::OnThemeChanged() {
+   // If the background is still unset then possibly set it to the desired value.
+   if (!ParentClass::background()) {
+     // May return an empty value.
+-    const auto& color =
+-        view_util::GetBackgroundColor(this, /*allow_transparent=*/true);
++    const auto color = default_background_color_.has_value()
++                           ? default_background_color_
++                           : view_util::GetBackgroundColor(
++                                 this, /*allow_transparent=*/true);
+     if (color) {
+-      ParentClass::SetBackground(views::CreateSolidBackground(*color));
++      if (default_background_color_) {
++        GetCefView()->SetBackgroundColor(*color);
++      } else {
++        ParentClass::SetBackground(views::CreateSolidBackground(*color));
++      }
+     }
+   }
+ }
+diff --git a/libcef/browser/views/window_view.cc b/libcef/browser/views/window_view.cc
+index ad9da3a..1a5bea3 100644
+--- a/libcef/browser/views/window_view.cc
++++ b/libcef/browser/views/window_view.cc
+@@ -23,9 +23,11 @@
+ #include "cef/libcef/browser/views/view_util.h"
+ #include "cef/libcef/browser/views/widget.h"
+ #include "cef/libcef/browser/views/window_impl.h"
++#include "cef/libcef/common/api_version_util.h"
+ #include "ui/base/hit_test.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/base/mojom/ui_base_types.mojom-shared.h"
++#include "ui/compositor/compositor.h"
+ #include "ui/display/screen.h"
+ #include "ui/gfx/image/image_skia.h"
+ #include "ui/views/widget/widget.h"
+@@ -606,6 +608,7 @@ void CefWindowView::CreateWidget(gfx::AcceleratedWidget parent_widget) {
+
+   bool can_activate = true;
+   bool can_resize = true;
++  bool is_translucent = false;
+
+   const bool has_native_parent = parent_widget != gfx::kNullAcceleratedWidget;
+   if (has_native_parent) {
+@@ -648,6 +651,15 @@ void CefWindowView::CreateWidget(gfx::AcceleratedWidget parent_widget) {
+     } else {
+       is_frameless_ = cef_delegate()->IsFrameless(cef_window);
+
++      if (CEF_API_IS_ADDED(CEF_EXPERIMENTAL) &&
++          cef_delegate()->IsTranslucent(cef_window)) {
++        if (is_frameless_ && is_alloy_style_) {
++          is_translucent = true;
++        } else {
++          LOG(ERROR) << "IsTranslucent requires a frameless Alloy style Window";
++        }
++      }
++
+       params.native_widget =
+           view_util::CreateNativeWidget(widget, cef_window, cef_delegate());
+
+@@ -724,6 +736,11 @@ void CefWindowView::CreateWidget(gfx::AcceleratedWidget parent_widget) {
+     }
+   }
+
++  if (is_translucent) {
++    params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
++    SetDefaultBackgroundColor(SK_ColorTRANSPARENT);
++  }
++
+   if (params.bounds.IsEmpty()) {
+     // The window will be placed on the default screen with origin (0,0).
+     params.bounds = gfx::Rect(CalculatePreferredSize({}));
+@@ -745,6 +762,7 @@ void CefWindowView::CreateWidget(gfx::AcceleratedWidget parent_widget) {
+     // Don't show the native window caption. Setting this value on Linux will
+     // result in window resize artifacts.
+     params.remove_standard_frame = true;
++    params.allow_translucent_window_snap = is_translucent && can_resize;
+   }
+ #elif BUILDFLAG(IS_OZONE)
+   if (is_frameless_ && view_util::IsRunningOnWayland()) {
+@@ -755,6 +773,10 @@ void CefWindowView::CreateWidget(gfx::AcceleratedWidget parent_widget) {
+   widget->Init(std::move(params));
+   widget->AddObserver(this);
+
++  if (is_translucent && widget->GetCompositor()) {
++    widget->GetCompositor()->SetBackgroundColor(SK_ColorTRANSPARENT);
++  }
++
+   // |widget| should now be associated with |this|.
+   DCHECK_EQ(widget, GetWidget());
+   // |widget| must be top-level for focus handling to work correctly.
+diff --git a/patch/patch.cfg b/patch/patch.cfg
+index ca8dbe9..5545fad 100644
+--- a/patch/patch.cfg
++++ b/patch/patch.cfg
+@@ -152,6 +152,9 @@ patches = [
+     # and input regions are set once the FrameView exists.
+     'name': 'views_widget',
+   },
++  {
++    'name': 'justcef_native_transparency',
++  },
+   {
+     # Allow specification of a custom WebContentsView.
+     # https://github.com/chromiumembedded/cef/issues/1257
+diff --git a/patch/patches/justcef_native_transparency.patch b/patch/patches/justcef_native_transparency.patch
+new file mode 100644
+index 0000000..5db0bb5
+--- /dev/null
++++ b/patch/patches/justcef_native_transparency.patch
+@@ -0,0 +1,546 @@
++diff --git chrome/browser/ui/views/occlusion_visibility_interactive_uitest.cc chrome/browser/ui/views/occlusion_visibility_interactive_uitest.cc
++--- chrome/browser/ui/views/occlusion_visibility_interactive_uitest.cc
+++++ chrome/browser/ui/views/occlusion_visibility_interactive_uitest.cc
++@@ -2,6 +2,8 @@
++ // Use of this source code is governed by a BSD-style license that can be
++ // found in the LICENSE file.
++
+++#include <utility>
+++
++ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++ #include "chrome/test/base/interactive_test_utils.h"
++@@ -12,6 +14,12 @@
++ #include "ui/base/ui_base_features.h"
++ #include "ui/views/test/widget_test.h"
++
+++#if BUILDFLAG(IS_WIN)
+++#include "ui/base/win/internal_constants.h"
+++#include "ui/views/widget/widget.h"
+++#include "ui/views/win/hwnd_util.h"
+++#endif
+++
++ class VisibilityWaiter : public content::WebContentsObserver {
++  public:
++   VisibilityWaiter(content::WebContents* web_contents,
++@@ -89,3 +97,73 @@ IN_PROC_BROWSER_TEST_F(OcclusionVisibilityInteractiveUITest,
++     waiter.Wait();
++   }
++ }
+++
+++#if BUILDFLAG(IS_WIN)
+++IN_PROC_BROWSER_TEST_F(OcclusionVisibilityInteractiveUITest,
+++                       TranslucentWindowDoesNotOcclude) {
+++  content::WebContents* web_contents =
+++      browser()->GetTabStripModel()->GetActiveWebContents();
+++  browser()->GetWindow()->SetBounds(gfx::Rect(100, 100, 640, 480));
+++  browser()->GetWindow()->Show();
+++  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+++
+++  gfx::Rect cover_bounds = browser()->GetWindow()->GetBounds();
+++  cover_bounds.Outset(50);
+++  auto init_cover = [&](views::Widget& widget,
+++                        views::Widget::InitParams::WindowOpacity opacity) {
+++    views::Widget::InitParams params(
+++        views::Widget::InitParams::CLIENT_OWNS_WIDGET,
+++        views::Widget::InitParams::TYPE_WINDOW);
+++    params.bounds = cover_bounds;
+++    params.opacity = opacity;
+++    params.remove_standard_frame = true;
+++    params.z_order = ui::ZOrderLevel::kFloatingWindow;
+++    widget.Init(std::move(params));
+++  };
+++
+++  views::Widget opaque_cover;
+++  init_cover(opaque_cover,
+++             views::Widget::InitParams::WindowOpacity::kOpaque);
+++  {
+++    VisibilityWaiter waiter(web_contents, content::Visibility::OCCLUDED);
+++    opaque_cover.Show();
+++    ASSERT_TRUE(ui_test_utils::ShowAndFocusNativeWindow(
+++        opaque_cover.GetNativeWindow()));
+++    waiter.Wait();
+++  }
+++
+++  views::Widget translucent_cover;
+++  init_cover(translucent_cover,
+++             views::Widget::InitParams::WindowOpacity::kTranslucent);
+++  translucent_cover.ShowInactive();
+++  const HWND translucent_hwnd = views::HWNDForWidget(&translucent_cover);
+++  ASSERT_NE(nullptr, ::GetProp(translucent_hwnd, ui::kWindowTranslucent));
+++  ASSERT_NE(0L, ::GetWindowLong(translucent_hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST);
+++  ASSERT_EQ(0L, ::GetWindowLong(translucent_hwnd, GWL_EXSTYLE) &
+++                    (WS_EX_LAYERED | WS_EX_TRANSPARENT));
+++  {
+++    VisibilityWaiter waiter(web_contents, content::Visibility::VISIBLE);
+++    opaque_cover.Hide();
+++    ASSERT_TRUE(ui_test_utils::ShowAndFocusNativeWindow(
+++        translucent_cover.GetNativeWindow()));
+++    waiter.Wait();
+++    ASSERT_EQ(0L, ::GetWindowLong(translucent_hwnd, GWL_EXSTYLE) &
+++                      (WS_EX_LAYERED | WS_EX_TRANSPARENT));
+++  }
+++
+++  {
+++    VisibilityWaiter waiter(web_contents, content::Visibility::OCCLUDED);
+++    opaque_cover.Show();
+++    ASSERT_TRUE(ui_test_utils::ShowAndFocusNativeWindow(
+++        opaque_cover.GetNativeWindow()));
+++    waiter.Wait();
+++  }
+++  {
+++    VisibilityWaiter waiter(web_contents, content::Visibility::VISIBLE);
+++    opaque_cover.CloseNow();
+++    translucent_cover.CloseNow();
+++    ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+++    waiter.Wait();
+++  }
+++}
+++#endif
++diff --git ui/aura/native_window_occlusion_tracker_win.cc ui/aura/native_window_occlusion_tracker_win.cc
++--- ui/aura/native_window_occlusion_tracker_win.cc
+++++ ui/aura/native_window_occlusion_tracker_win.cc
++@@ -24,6 +24,7 @@
++ #include "ui/aura/window_occlusion_tracker.h"
++ #include "ui/aura/window_tree_host.h"
++ #include "ui/base/ui_base_features.h"
+++#include "ui/base/win/internal_constants.h"
++ #include "ui/gfx/geometry/skia_conversions.h"
++ #include "ui/gfx/win/hwnd_util.h"
++
++@@ -707,6 +708,8 @@ bool NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
++     if (recalculate_on_window_destroy_ || filter_location_changes_) {
++       occluding_window_rects_[hwnd] = window_rect;
++     }
+++  }
+++  if (window_is_occluding || IsTrackedTranslucentRootWindow(hwnd)) {
++     // Hook this window's process with EVENT_OBJECT_LOCATION_CHANGE, if we are
++     // not already doing so.
++     DWORD pid;
++@@ -925,17 +928,27 @@ void NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
++     ProcessUpdateVisibleWindowProcessIdsCallback(HWND hwnd) {
++   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++   gfx::Rect window_rect;
++-  if (WindowCanOccludeOtherWindowsOnCurrentVirtualDesktop(hwnd, &window_rect)) {
+++  if (IsTrackedTranslucentRootWindow(hwnd) ||
+++      WindowCanOccludeOtherWindowsOnCurrentVirtualDesktop(hwnd, &window_rect)) {
++     DWORD pid;
++     ::GetWindowThreadProcessId(hwnd, &pid);
++     pids_for_location_change_hook_.insert(pid);
++   }
++ }
++
+++bool NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
+++    IsTrackedTranslucentRootWindow(HWND hwnd) const {
+++  return root_window_hwnds_occlusion_state_.contains(hwnd) &&
+++         ::GetProp(hwnd, ui::kWindowTranslucent);
+++}
+++
++ bool NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
++     WindowCanOccludeOtherWindowsOnCurrentVirtualDesktop(
++         HWND hwnd,
++         gfx::Rect* window_rect) {
+++  if (::GetProp(hwnd, ui::kWindowTranslucent)) {
+++    return false;
+++  }
++   return gfx::IsWindowVisibleAndFullyOpaque(hwnd, window_rect) &&
++          (IsWindowOnCurrentVirtualDesktop(hwnd) == true);
++ }
++diff --git ui/aura/native_window_occlusion_tracker_win.h ui/aura/native_window_occlusion_tracker_win.h
++--- ui/aura/native_window_occlusion_tracker_win.h
+++++ ui/aura/native_window_occlusion_tracker_win.h
++@@ -220,6 +220,8 @@ class AURA_EXPORT NativeWindowOcclusionTrackerWin
++     // processes hosting fully visible, opaque windows.
++     void ProcessUpdateVisibleWindowProcessIdsCallback(HWND hwnd);
++
+++    bool IsTrackedTranslucentRootWindow(HWND hwnd) const;
+++
++     // Returns true if the window is visible, fully opaque, and on the current
++     // virtual desktop, false otherwise.
++     bool WindowCanOccludeOtherWindowsOnCurrentVirtualDesktop(
++diff --git ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
++--- ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
+++++ ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
++@@ -754,7 +754,8 @@ bool DesktopWindowTreeHostWin::ShouldWindowContentsBeTransparent() const {
++   // but merely of the content Chrome draws, so even when the system titlebars
++   // appear opaque (Win 8+), the content above them needs to be transparent, or
++   // they'll be covered by a black (undrawn) region.
++-  return ShouldUseNativeFrame() && !IsFullscreen();
+++  return message_handler_->is_translucent() ||
+++         (ShouldUseNativeFrame() && !IsFullscreen());
++ }
++
++ void DesktopWindowTreeHostWin::FrameTypeChanged() {
++diff --git ui/views/widget/desktop_aura/desktop_window_tree_host_win_unittest.cc ui/views/widget/desktop_aura/desktop_window_tree_host_win_unittest.cc
++--- ui/views/widget/desktop_aura/desktop_window_tree_host_win_unittest.cc
+++++ ui/views/widget/desktop_aura/desktop_window_tree_host_win_unittest.cc
++@@ -53,6 +53,7 @@
++ #include "ui/views/widget/desktop_aura/desktop_drag_drop_client_win.h"
++ #include "ui/views/widget/desktop_aura/desktop_native_widget_aura.h"
++ #include "ui/views/widget/widget.h"
+++#include "ui/views/widget/widget_delegate.h"
++ #include "ui/views/win/hwnd_message_handler.h"
++
++ namespace views {
++@@ -60,6 +61,37 @@ namespace test {
++
++ using DesktopWindowTreeHostWinTest = DesktopWidgetTest;
++
+++TEST_F(DesktopWindowTreeHostWinTest, TranslucentWindowSnapStyles) {
+++  for (bool opt_in : {false, true}) {
+++    WidgetDelegate delegate;
+++    delegate.SetCanResize(true);
+++    delegate.SetCanMaximize(true);
+++    Widget widget;
+++    Widget::InitParams params = CreateParams(
+++        Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_WINDOW);
+++    params.delegate = &delegate;
+++    params.opacity = Widget::InitParams::WindowOpacity::kTranslucent;
+++    params.remove_standard_frame = true;
+++    params.allow_translucent_window_snap = opt_in;
+++    widget.Init(std::move(params));
+++    HWND hwnd = widget.GetNativeWindow()->GetHost()->GetAcceleratedWidget();
+++    const bool native_snap =
+++        opt_in && (::GetWindowLong(hwnd, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP);
+++    constexpr LONG mask = WS_THICKFRAME | WS_MAXIMIZEBOX;
+++    const auto style = [hwnd] { return ::GetWindowLong(hwnd, GWL_STYLE); };
+++    EXPECT_EQ(native_snap ? mask : 0L, style() & mask);
+++    EXPECT_EQ(native_snap ? WS_CAPTION : 0L, style() & WS_CAPTION);
+++    EXPECT_EQ(0L, style() & WS_SYSMENU);
+++    delegate.SetCanResize(false);
+++    EXPECT_EQ(0L, style() & mask);
+++    delegate.SetCanResize(true);
+++    EXPECT_EQ(native_snap ? mask : 0L, style() & mask);
+++    delegate.SetCanMaximize(false);
+++    EXPECT_EQ(0L, style() & WS_MAXIMIZEBOX);
+++    EXPECT_EQ(native_snap ? WS_THICKFRAME : 0L, style() & WS_THICKFRAME);
+++  }
+++}
+++
++ TEST_F(DesktopWindowTreeHostWinTest, DebuggingId) {
++   Widget widget;
++   Widget::InitParams params = CreateParams(
++diff --git ui/views/widget/widget.h ui/views/widget/widget.h
++--- ui/views/widget/widget.h
+++++ ui/views/widget/widget.h
++@@ -498,6 +498,7 @@ class VIEWS_EXPORT Widget : public internal::NativeWidgetDelegate,
++     // If true, force the window not to be shown in the taskbar, even for
++     // window types that do appear in the taskbar by default.
++     bool dont_show_in_taskbar = false;
+++    bool allow_translucent_window_snap = false;
++ #endif  // BUILDFLAG(IS_WIN)
++
++ #if BUILDFLAG(IS_LINUX)
++diff --git ui/views/widget/widget_hwnd_utils.cc ui/views/widget/widget_hwnd_utils.cc
++--- ui/views/widget/widget_hwnd_utils.cc
+++++ ui/views/widget/widget_hwnd_utils.cc
++@@ -25,6 +25,7 @@ struct WindowStyles {
++   DWORD style;
++   DWORD ex_style;
++   DWORD class_style;
+++  bool translucent_window_snap = false;
++ };
++
++ WindowStyles CalculateWindowStylesFromInitParams(
++@@ -80,7 +81,15 @@ WindowStyles CalculateWindowStylesFromInitParams(
++       if (!widget_delegate->CanResize()) {
++         styles.style &= static_cast<DWORD>(~(WS_THICKFRAME | WS_MAXIMIZEBOX));
++       }
++-      if (params.remove_standard_frame) {
+++      styles.translucent_window_snap =
+++          params.allow_translucent_window_snap && is_translucent &&
+++          params.remove_standard_frame && !params.child &&
+++          !native_widget_delegate->IsDialogBox() &&
+++          (styles.style & WS_THICKFRAME) &&
+++          (styles.ex_style & WS_EX_NOREDIRECTIONBITMAP);
+++      if (styles.translucent_window_snap) {
+++        styles.style &= static_cast<DWORD>(~WS_SYSMENU);
+++      } else if (params.remove_standard_frame) {
++         styles.style &= static_cast<DWORD>(~(WS_MINIMIZEBOX | WS_MAXIMIZEBOX |
++                                              WS_CAPTION | WS_SYSMENU));
++       }
++@@ -102,7 +111,7 @@ WindowStyles CalculateWindowStylesFromInitParams(
++           native_widget_delegate->IsDialogBox() ? WS_EX_DLGMODALFRAME : 0;
++
++       // See layered window comment below.
++-      if (is_translucent) {
+++      if (is_translucent && !styles.translucent_window_snap) {
++         styles.style &= static_cast<DWORD>(~(WS_THICKFRAME | WS_CAPTION));
++       }
++       break;
++@@ -185,6 +194,7 @@ void ConfigureWindowStyles(
++   WindowStyles styles = CalculateWindowStylesFromInitParams(
++       params, widget_delegate, native_widget_delegate, is_translucent);
++   handler->set_is_translucent(is_translucent);
+++  handler->set_translucent_window_snap(styles.translucent_window_snap);
++   handler->set_use_rounded_corner(
++       !params.rounded_corners.value_or(gfx::RoundedCornersF()).IsEmpty());
++   handler->set_initial_class_style(styles.class_style);
++diff --git ui/views/win/hwnd_message_handler.cc ui/views/win/hwnd_message_handler.cc
++--- ui/views/win/hwnd_message_handler.cc
+++++ ui/views/win/hwnd_message_handler.cc
++@@ -1155,7 +1155,8 @@ void HWNDMessageHandler::SizeConstraintsChanged() {
++   //   allowing ui::GetResizableFrameThickness() to be used consistently when
++   //   removing the visible system frame.
++   const bool had_caption_on_init = window_style() & WS_CAPTION;
++-  const bool can_resize = !is_translucent_ && delegate_->CanResize();
+++  const bool can_resize =
+++      (!is_translucent_ || translucent_window_snap_) && delegate_->CanResize();
++   const bool can_maximize = can_resize && delegate_->CanMaximize();
++
++   auto set_style_func = [&style](LONG bit, bool should_set) {
++@@ -1958,7 +1959,10 @@ void HWNDMessageHandler::OnCancelMode() {
++ }
++
++ void HWNDMessageHandler::OnCaptureChanged(HWND window) {
++-  delegate_->HandleCaptureLost();
+++  EndTranslucentResize();
+++  if (!IsDestroyed()) {
+++    delegate_->HandleCaptureLost();
+++  }
++ }
++
++ void HWNDMessageHandler::OnClose() {
++@@ -1976,12 +1980,17 @@ void HWNDMessageHandler::OnCommand(UINT notification_code,
++ }
++
++ LRESULT HWNDMessageHandler::OnCreate(CREATESTRUCT* create_struct) {
++-  if (is_translucent_) {
+++  if (translucent_window_snap_) {
+++    const COLORREF border = DWMWA_COLOR_NONE;
+++    ::DwmSetWindowAttribute(hwnd(), DWMWA_BORDER_COLOR, &border, sizeof(border));
+++  } else if (is_translucent_) {
++     // This is part of the magic to emulate layered windows with Aura
++     // see the explanation elsewere when we set is_translucent_.
++     MARGINS margins = {-1, -1, -1, -1};
++     DwmExtendFrameIntoClientArea(hwnd(), &margins);
+++  }
++
+++  if (is_translucent_) {
++     ::SetProp(hwnd(), ui::kWindowTranslucent, reinterpret_cast<HANDLE>(1));
++   }
++
++@@ -2002,8 +2011,10 @@ LRESULT HWNDMessageHandler::OnCreate(CREATESTRUCT* create_struct) {
++                 0);
++
++   if (!delegate_->HasFrame()) {
++-    ::SetWindowLong(hwnd(), GWL_STYLE,
++-                    ::GetWindowLong(hwnd(), GWL_STYLE) & ~WS_CAPTION);
+++    if (!translucent_window_snap_) {
+++      ::SetWindowLong(hwnd(), GWL_STYLE,
+++                      ::GetWindowLong(hwnd(), GWL_STYLE) & ~WS_CAPTION);
+++    }
++     SendFrameChanged();
++   }
++
++@@ -2214,6 +2225,18 @@ void HWNDMessageHandler::OnGetMinMaxInfo(MINMAXINFO* minmax_info) {
++     minmax_info->ptMaxTrackSize.x = max_window_size.width();
++     minmax_info->ptMaxTrackSize.y = max_window_size.height();
++   }
+++  if (is_translucent_ && !translucent_window_snap_ && !IsFullscreen()) {
+++    MONITORINFO monitor_info = {sizeof(monitor_info)};
+++    if (::GetMonitorInfo(::MonitorFromWindow(hwnd(), MONITOR_DEFAULTTONEAREST),
+++                         &monitor_info)) {
+++      const RECT& work = monitor_info.rcWork;
+++      const RECT& monitor = monitor_info.rcMonitor;
+++      minmax_info->ptMaxPosition.x = work.left - monitor.left;
+++      minmax_info->ptMaxPosition.y = work.top - monitor.top;
+++      minmax_info->ptMaxSize.x = work.right - work.left;
+++      minmax_info->ptMaxSize.y = work.bottom - work.top;
+++    }
+++  }
++   SetMsgHandled(FALSE);
++ }
++
++@@ -3364,6 +3387,13 @@ LRESULT HWNDMessageHandler::HandleMouseEventInternal(UINT message,
++                                                      WPARAM w_param,
++                                                      LPARAM l_param,
++                                                      bool track_mouse) {
+++  if (HandleTranslucentFrameMouse(message, w_param)) {
+++    if (!IsDestroyed()) {
+++      SetMsgHandled(TRUE);
+++    }
+++    return 0;
+++  }
+++
++   // Ignore system generated mouse messages while the pen is active over the
++   // window client area.
++   if (is_pen_active_in_client_area_) {
++@@ -3853,6 +3883,140 @@ void HWNDMessageHandler::UpdateDwmFrame() {
++   }
++ }
++
+++bool HWNDMessageHandler::HandleTranslucentFrameMouse(UINT message,
+++                                                     WPARAM w_param) {
+++  if (translucent_resize_handle_ != HTNOWHERE) {
+++    switch (message) {
+++      case WM_MOUSEMOVE:
+++      case WM_NCMOUSEMOVE:
+++        UpdateTranslucentResize();
+++        break;
+++      case WM_LBUTTONUP:
+++      case WM_NCLBUTTONUP:
+++        EndTranslucentResize();
+++        break;
+++      default:
+++        break;
+++    }
+++    return true;
+++  }
+++
+++  if (!is_translucent_ || translucent_window_snap_ || IsFullscreen()) {
+++    return false;
+++  }
+++
+++  if (message == WM_NCLBUTTONDOWN && IsHitTestOnResizeHandle(w_param) &&
+++      delegate_->CanResize() && !IsMaximized() && !IsMinimized()) {
+++    POINT cursor;
+++    RECT bounds;
+++    if (!::GetCursorPos(&cursor) || !::GetWindowRect(hwnd(), &bounds)) {
+++      return false;
+++    }
+++    SetCapture();
+++    if (IsDestroyed() || !HasCapture()) {
+++      return true;
+++    }
+++    translucent_resize_handle_ = static_cast<LRESULT>(w_param);
+++    translucent_resize_start_cursor_ = gfx::Point(cursor);
+++    translucent_resize_start_bounds_ = gfx::Rect(bounds);
+++    delegate_->HandleBeginWMSizeMove();
+++    if (IsDestroyed() || translucent_resize_handle_ == HTNOWHERE) {
+++      return true;
+++    }
+++    ::SendMessage(hwnd(), WM_SETCURSOR, reinterpret_cast<WPARAM>(hwnd()),
+++                  MAKELPARAM(w_param, WM_LBUTTONDOWN));
+++    return true;
+++  }
+++
+++  if (message == WM_NCLBUTTONDBLCLK && w_param == HTCAPTION &&
+++      delegate_->CanMaximize()) {
+++    left_button_down_on_caption_ = false;
+++    if (IsMaximized()) {
+++      Restore();
+++    } else {
+++      Maximize();
+++    }
+++    return true;
+++  }
+++  return false;
+++}
+++
+++void HWNDMessageHandler::UpdateTranslucentResize() {
+++  POINT cursor;
+++  if (!::GetCursorPos(&cursor)) {
+++    return;
+++  }
+++  MINMAXINFO limits = {};
+++  limits.ptMaxTrackSize.x = ::GetSystemMetrics(SM_CXMAXTRACK);
+++  limits.ptMaxTrackSize.y = ::GetSystemMetrics(SM_CYMAXTRACK);
+++  ::SendMessage(hwnd(), WM_GETMINMAXINFO, 0,
+++                reinterpret_cast<LPARAM>(&limits));
+++  if (IsDestroyed() || translucent_resize_handle_ == HTNOWHERE) {
+++    return;
+++  }
+++  auto clamp = [](int value, LONG min, LONG max) {
+++    return std::clamp(value, static_cast<int>(min),
+++                      static_cast<int>(std::max(min, max)));
+++  };
+++
+++  const LRESULT handle = translucent_resize_handle_;
+++  const bool left =
+++      handle == HTLEFT || handle == HTTOPLEFT || handle == HTBOTTOMLEFT;
+++  const bool right =
+++      handle == HTRIGHT || handle == HTTOPRIGHT || handle == HTBOTTOMRIGHT;
+++  const bool top =
+++      handle == HTTOP || handle == HTTOPLEFT || handle == HTTOPRIGHT;
+++  const bool bottom =
+++      handle == HTBOTTOM || handle == HTBOTTOMLEFT || handle == HTBOTTOMRIGHT;
+++
+++  const gfx::Rect& start = translucent_resize_start_bounds_;
+++  const int dx = cursor.x - translucent_resize_start_cursor_.x();
+++  const int dy = cursor.y - translucent_resize_start_cursor_.y();
+++  int x = start.x();
+++  int y = start.y();
+++  int width = start.width();
+++  int height = start.height();
+++  if (left || right) {
+++    width = clamp(start.width() + (left ? -dx : dx), limits.ptMinTrackSize.x,
+++                  limits.ptMaxTrackSize.x);
+++    if (left) {
+++      x = start.right() - width;
+++    }
+++  }
+++  if (top || bottom) {
+++    height = clamp(start.height() + (top ? -dy : dy), limits.ptMinTrackSize.y,
+++                   limits.ptMaxTrackSize.y);
+++    if (top) {
+++      y = start.bottom() - height;
+++    }
+++  }
+++  if (!translucent_resize_started_) {
+++    translucent_resize_started_ = true;
+++    delegate_->HandleBeginUserResize();
+++    if (IsDestroyed() || translucent_resize_handle_ == HTNOWHERE) {
+++      return;
+++    }
+++  }
+++  ::SetWindowPos(hwnd(), nullptr, x, y, width, height,
+++                 SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
+++}
+++
+++void HWNDMessageHandler::EndTranslucentResize() {
+++  if (translucent_resize_handle_ == HTNOWHERE) {
+++    return;
+++  }
+++  translucent_resize_handle_ = HTNOWHERE;
+++  const bool started = translucent_resize_started_;
+++  translucent_resize_started_ = false;
+++  ReleaseCapture();
+++  if (!IsDestroyed() && started) {
+++    delegate_->HandleEndUserResize();
+++  }
+++  if (!IsDestroyed()) {
+++    delegate_->HandleEndWMSizeMove();
+++  }
+++}
+++
++ bool HWNDMessageHandler::HandleMouseInputForCaption(unsigned int message,
++                                                     WPARAM w_param,
++                                                     LPARAM l_param) {
++diff --git ui/views/win/hwnd_message_handler.h ui/views/win/hwnd_message_handler.h
++--- ui/views/win/hwnd_message_handler.h
+++++ ui/views/win/hwnd_message_handler.h
++@@ -231,6 +231,9 @@ class VIEWS_EXPORT HWNDMessageHandler : public gfx::WindowImpl,
++
++   virtual void set_is_translucent(bool is_translucent);
++   virtual bool is_translucent() const;
+++  void set_translucent_window_snap(bool enabled) {
+++    translucent_window_snap_ = enabled;
+++  }
++
++   // Sets whether to use rounded corners. This uses DWMWCP_ROUND and is not
++   // effective on Windows 10.
++@@ -649,6 +652,10 @@ class VIEWS_EXPORT HWNDMessageHandler : public gfx::WindowImpl,
++                                   WPARAM w_param,
++                                   LPARAM l_param);
++
+++  bool HandleTranslucentFrameMouse(UINT message, WPARAM w_param);
+++  void UpdateTranslucentResize();
+++  void EndTranslucentResize();
+++
++   // Checks if there is a full screen window on the same monitor as the
++   // |window| which is becoming active. If yes then we reduce the size of the
++   // fullscreen window by 1 px to ensure that maximized windows on the same
++@@ -864,6 +871,12 @@ class VIEWS_EXPORT HWNDMessageHandler : public gfx::WindowImpl,
++   // True if the window should have no border and its contents should be
++   // partially or fully transparent.
++   bool is_translucent_ = false;
+++  bool translucent_window_snap_ = false;
+++
+++  LRESULT translucent_resize_handle_ = HTNOWHERE;
+++  bool translucent_resize_started_ = false;
+++  gfx::Point translucent_resize_start_cursor_;
+++  gfx::Rect translucent_resize_start_bounds_;
++
++   // True if the window uses rounded corners. This uses DWMWCP_ROUND style on
++   // Windows 11. Not effective on Windows 10.
+diff --git a/tests/ceftests/api_version_unittest.cc b/tests/ceftests/api_version_unittest.cc
+index 2b11cf3..20d7618 100644
+--- a/tests/ceftests/api_version_unittest.cc
++++ b/tests/ceftests/api_version_unittest.cc
+@@ -2,11 +2,14 @@
+ // reserved. Use of this source code is governed by a BSD-style license that
+ // can be found in the LICENSE file.
+
++#include <cstddef>
+ #include <memory>
+
+ #include "include/test/cef_api_version_test.h"
+ #include "libcef_dll/template_util.h"
+ #include "tests/ceftests/test_handler.h"
++#include "tests/ceftests/thread_helper.h"
++#include "tests/ceftests/views/test_window_delegate.h"
+ #include "tests/gtest/include/gtest/gtest.h"
+
+ namespace {
+@@ -68,6 +71,54 @@ CreateRefPtrLibraryChildChild(int val1, int val2, int val3) {
+
+ }  // namespace
+
++namespace {
++
++class TranslucencyVersionWindowDelegate : public TestWindowDelegate {
++ public:
++  TranslucencyVersionWindowDelegate(CefRefPtr<CefWaitableEvent> event,
++                                   std::unique_ptr<Config> config,
++                                   const CefSize& window_size)
++      : TestWindowDelegate(event, std::move(config), window_size) {}
++
++  cef_runtime_style_t GetWindowRuntimeStyle() override {
++    return CEF_RUNTIME_STYLE_ALLOY;
++  }
++
++  void OnWindowCreated(CefRefPtr<CefWindow> window) override {
++#if CEF_API_ADDED(CEF_EXPERIMENTAL)
++    EXPECT_EQ(1, translucency_call_count_);
++#endif
++    TestWindowDelegate::OnWindowCreated(window);
++  }
++
++#if CEF_API_ADDED(CEF_EXPERIMENTAL)
++  bool IsTranslucent(CefRefPtr<CefWindow> window) override {
++    ++translucency_call_count_;
++    return false;
++  }
++
++ private:
++  int translucency_call_count_ = 0;
++#endif
++};
++
++void WindowDelegateTranslucencyImpl(CefRefPtr<CefWaitableEvent> event) {
++  auto config = std::make_unique<TestWindowDelegate::Config>();
++  config->frameless = true;
++  TestWindowDelegate::RunTest(
++      event, std::move(config),
++      base::BindOnce([](CefRefPtr<CefWaitableEvent> event,
++                        std::unique_ptr<TestWindowDelegate::Config> config,
++                        const CefSize& window_size) -> TestWindowDelegate* {
++        return new TranslucencyVersionWindowDelegate(event, std::move(config),
++                                                     window_size);
++      }));
++}
++
++}
++
++UI_THREAD_TEST_ASYNC(ApiVersionTest, WindowDelegateTranslucency)
++
+ // Test getting/setting library-side RefPtr types.
+ TEST(ApiVersionTest, RefPtrLibrary) {
+   CefRefPtr<CefApiVersionTest> obj = CefApiVersionTest::Create();
+@@ -945,6 +996,56 @@ using TestClassV2 = CefStructBase<TestClassV2Traits>;
+
+ }  // namespace
+
++#if CEF_API_ADDED(CEF_EXPERIMENTAL)
++TEST(ApiVersionTest, BrowserSettingsTransparencyCopy) {
++  CefBrowserSettings settings;
++  EXPECT_EQ(0, settings.windowed_transparency_enabled);
++  settings.windowed_transparency_enabled = 1;
++
++  CefBrowserSettings copy(settings);
++  EXPECT_EQ(1, copy.windowed_transparency_enabled);
++
++  CefBrowserSettings assigned;
++  assigned = settings;
++  EXPECT_EQ(1, assigned.windowed_transparency_enabled);
++  assigned = CefBrowserSettings();
++  EXPECT_EQ(0, assigned.windowed_transparency_enabled);
++}
++
++TEST(ApiVersionTest, BrowserSettingsTransparencyOlderStruct) {
++  cef_browser_settings_t older = {};
++  older.size = offsetof(cef_browser_settings_t, windowed_transparency_enabled);
++  older.windowed_transparency_enabled = 1;
++
++  CefBrowserSettings settings;
++  settings.windowed_transparency_enabled = 1;
++  settings = older;
++  EXPECT_EQ(0, settings.windowed_transparency_enabled);
++  EXPECT_EQ(1, older.windowed_transparency_enabled);
++
++  settings.windowed_transparency_enabled = 1;
++  settings.Set(older, false);
++  EXPECT_EQ(0, settings.windowed_transparency_enabled);
++}
++
++TEST(ApiVersionTest, BrowserSettingsTransparencyOlderAttach) {
++  cef_browser_settings_t older = {};
++  older.size = offsetof(cef_browser_settings_t, windowed_transparency_enabled);
++  older.windowed_transparency_enabled = 1;
++
++  CefBrowserSettings settings;
++  settings.windowed_transparency_enabled = 1;
++  settings.AttachTo(older);
++  EXPECT_EQ(0, settings.windowed_transparency_enabled);
++  EXPECT_EQ(older.size, settings.size);
++  settings.DetachTo(older);
++  EXPECT_EQ(1, older.windowed_transparency_enabled);
++
++  CefBrowserSettingsTraits::clear(&older);
++  EXPECT_EQ(1, older.windowed_transparency_enabled);
++}
++#endif
++
+ // Test usage of struct and wrapper at the same version.
+ TEST(ApiVersionTest, StructVersionSame) {
+   TestClassV1 classv1;

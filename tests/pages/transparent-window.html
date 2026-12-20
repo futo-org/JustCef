@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JustCef native transparency test</title>
+  <style>
+    :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; }
+    html, body { margin: 0; min-height: 100%; background: transparent; }
+    body { padding: 50px; box-sizing: border-box; }
+    main { max-width: 690px; margin: 0 auto; border: 1px solid #ffffff70;
+      border-radius: 24px; overflow: hidden; color: white;
+      background: rgb(20 29 49 / 65%); box-shadow: 0 12px 40px #0005; }
+    header { padding: 18px 24px; background: rgb(9 17 31 / 45%); -webkit-app-region: drag; }
+    h1 { margin: 0; font-size: 23px; }
+    header p { margin: 3px 0 0; color: #dbe7ff; }
+    section { padding: 18px 24px; }
+    p { margin: 0 0 14px; }
+    button, input, select, a { -webkit-app-region: no-drag; }
+    button, input, select, .link { font: inherit; padding: 8px 12px; margin: 4px 4px 4px 0;
+      color: white; background: #182237; border: 1px solid #8395b7; border-radius: 7px; }
+    a { color: #c8ddff; }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
+    .black { width: 90px; height: 66px; flex: none; background: #000; border: 1px solid white; }
+    .gradient { height: 64px; margin: 8px 0 16px; border: 1px solid #fff7;
+      background: linear-gradient(90deg, rgb(69 153 255 / 0%), rgb(69 153 255 / 100%)); }
+    .outside { margin: 22px auto 0; max-width: 690px; display: flex; align-items: center; gap: 18px;
+      color: white; text-shadow: 0 1px 4px black; }
+    .orb { width: 55px; height: 55px; flex: none; border-radius: 50%;
+      background: rgb(255 112 185 / 65%); animation: drift 2.4s ease-in-out infinite alternate; }
+    @keyframes drift { to { transform: translateX(28px); background: rgb(87 201 255 / 35%); } }
+    #origin { overflow-wrap: anywhere; font-size: 13px; color: #c9d6ee; }
+    button:disabled { opacity: .55; }
+    output { min-height: 24px; display: block; overflow-wrap: anywhere; }
+    small { color: #c9d6ee; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1 id="heading">Native transparency verification</h1>
+      <p>Drag this header. Move another application behind this window.</p>
+    </header>
+    <section>
+      <p id="expectation">For a transparent window, the outer margin must show the desktop. For an opaque control, the margin must stay opaque.</p>
+      <div class="row"><div class="black"></div><span>This rectangle must stay solid black.<br>It must never become a transparent hole.</span><div class="orb" aria-label="Animation for overlapping-window checks"></div></div>
+      <div class="gradient" aria-label="Continuous blue alpha gradient"></div>
+      <label for="typing">Keyboard and IME input</label>
+      <div class="row">
+        <input id="typing" value="Type here" aria-label="Keyboard and IME input">
+        <select aria-label="Native menu popup"><option>Open select menu</option><option>Second option</option><option>Third option</option></select>
+      </div>
+      <div class="row">
+        <button id="counter">Clicks: 0</button>
+        <button id="reload">Reload</button>
+        <a id="navigate" class="link" href="?visit=1">Navigate to a new document</a>
+      </div>
+      <div class="row">
+        <button id="browser-popup">Open opaque browser popup</button>
+        <button id="switch-origin">Switch local origin</button>
+      </div>
+      <p id="origin"></p>
+      <output id="status" aria-live="polite"></output>
+      <small>Press F12 to inspect opaque DevTools when enabled. Check drag, input, reload, origin changes and restore. On Windows, translucent windows do not support native edge resizing or the system maximize control; test programmatic size changes separately.</small>
+    </section>
+  </main>
+  <div class="outside"><div class="orb"></div><span>This animation must keep moving, including in an opaque window fully covered by a transparent window.<br>The CSS background here is transparent.</span></div>
+  <script>
+    const current = new URL(location.href);
+    const visit = Number(current.searchParams.get('visit') || 0);
+    const next = new URL(current);
+    next.searchParams.set('visit', String(visit + 1));
+    document.querySelector('#navigate').href = next.href;
+    const isPopup = current.searchParams.get('popup') === '1';
+    if (isPopup || current.searchParams.get('mode') === 'opaque') {
+      document.querySelector('#heading').textContent = isPopup ? 'Opaque browser popup' : 'Opaque control window';
+      document.querySelector('#expectation').textContent = 'This window must stay opaque, including its outer margin, even when its opener or a window above it is transparent.';
+    } else if (current.searchParams.get('mode') === 'transparent') {
+      document.querySelector('#expectation').textContent = 'This window must show the desktop through its outer margin. The panel and gradient must blend with the content behind them.';
+    }
+    document.querySelector('#origin').textContent = 'Origin: ' + current.origin + '; document visit ' + visit;
+    const status = document.querySelector('#status');
+    status.textContent = 'Loaded at ' + new Date().toLocaleTimeString();
+    let count = 0;
+    document.querySelector('#counter').onclick = event => { event.target.textContent = 'Clicks: ' + ++count; };
+    document.querySelector('#reload').onclick = () => location.reload();
+    document.querySelector('#typing').oninput = event => { status.textContent = event.target.value; };
+    document.querySelector('#browser-popup').onclick = () => {
+      const target = new URL(current);
+      target.searchParams.set('popup', '1');
+      target.searchParams.set('mode', 'opaque');
+      target.searchParams.set('visit', '0');
+      const popup = window.open(target.href, '_blank', 'popup,width=760,height=850');
+      status.textContent = popup
+        ? 'Inspect the new framed window: its margin must remain opaque.'
+        : 'No popup handle returned. Check that the host allows new windows without request interception.';
+    };
+    const switchOrigin = document.querySelector('#switch-origin');
+    if ((current.protocol === 'http:' || current.protocol === 'https:') &&
+        (current.hostname === '127.0.0.1' || current.hostname === 'localhost')) {
+      const alternate = new URL(next);
+      alternate.hostname = current.hostname === '127.0.0.1' ? 'localhost' : '127.0.0.1';
+      switchOrigin.textContent = 'Navigate to ' + alternate.hostname;
+      switchOrigin.onclick = () => location.assign(alternate.href);
+    } else {
+      switchOrigin.disabled = true;
+      switchOrigin.title = 'Serve this page over HTTP on 127.0.0.1 or localhost to switch origins.';
+    }
+  </script>
+</body>
+</html>

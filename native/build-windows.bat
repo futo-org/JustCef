@@ -26,15 +26,22 @@ if /I "%TARGET_ARCH%"=="AMD64" (
     exit /b 1
 )
 
+cd /d "%~dp0" || exit /b 1
 IF EXIST build (
     rmdir /s /q build
+    if exist build exit /b 1
 )
 
-mkdir build
-cd build
-cmake -A %CMAKE_ARCH% -DCMAKE_BUILD_TYPE=Release ..
-cmake --build . --config Release
-cd Release
+mkdir build || exit /b 1
+cd build || exit /b 1
+call cmake -A %CMAKE_ARCH% -DCMAKE_BUILD_TYPE=Release ..
+if errorlevel 1 exit /b %ERRORLEVEL%
+call cmake --build . --config Release
+if errorlevel 1 exit /b %ERRORLEVEL%
+cd Release || exit /b 1
+if not exist justcefnative.exe exit /b 1
+if not exist justcefnative.dll exit /b 1
+if not exist libcef.dll exit /b 1
 
 set "VERSION=%CI_COMMIT_TAG%"
 set "ZIP_NAME=JustCefNative-windows-%ZIP_ARCH%.zip"
@@ -42,8 +49,9 @@ set "ZIP_NAME=JustCefNative-windows-%ZIP_ARCH%.zip"
 if exist "%ZIP_NAME%" del /q "%ZIP_NAME%"
 dir
 echo zip -x "%ZIP_NAME%" -x "justcefnative.exp" -x "justcefnative.lib" -r "%ZIP_NAME%" .
-zip -x "%ZIP_NAME%" -x "justcefnative.exp" -x "justcefnative.lib" -r "%ZIP_NAME%" .
-if errorlevel 1 exit /b 1
+call zip -x "%ZIP_NAME%" -x "justcefnative.exp" -x "justcefnative.lib" -r "%ZIP_NAME%" .
+if errorlevel 1 exit /b %ERRORLEVEL%
+if not exist "%ZIP_NAME%" exit /b 1
 
 set "AWS_ACCESS_KEY_ID=%CF_R2_ACCESS_KEY_ID%"
 set "AWS_SECRET_ACCESS_KEY=%CF_R2_SECRET_ACCESS_KEY%"

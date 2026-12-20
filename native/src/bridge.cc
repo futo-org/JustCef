@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "caption_buttons.h"
 #include "justcef_view_common.h"
 
 #include "include/base/cef_logging.h"
@@ -698,6 +699,7 @@ CefRefPtr<CefDictionaryValue> CreateBridgeExtraInfo(bool bridge_enabled, CefRefP
         return nullptr;
     }
 
+    extra_info->Remove(kCaptionButtonsEnabled);
     if (bridge_enabled)
         extra_info->SetBool(kBridgeEnabledExtraInfoKey, true);
     else

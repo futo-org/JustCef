@@ -2,6 +2,7 @@
 
 #import <Cocoa/Cocoa.h>
 #include <dispatch/dispatch.h>
+#include <cmath>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include "include/cef_browser.h"
@@ -325,4 +326,22 @@ namespace shared {
 
         [window makeKeyWindow];
     }
+
+bool PlatformSupportsWindowTransparency() {
+    return true;
+}
+
+bool PlatformUsesInputRegionForClickThrough() {
+    return false;
+}
+
+bool PlatformGetCursorState(CefPoint& screen_dip, bool& button_down) {
+    NSArray<NSScreen*>* screens = [NSScreen screens];
+    if (screens.count == 0) return false;
+    const NSPoint location = [NSEvent mouseLocation];
+    const CGFloat primary_height = NSMaxY(screens[0].frame);
+    screen_dip = CefPoint(static_cast<int>(std::floor(location.x)), static_cast<int>(std::floor(primary_height - location.y)));
+    button_down = [NSEvent pressedMouseButtons] != 0;
+    return true;
+}
 }

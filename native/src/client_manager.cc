@@ -1,4 +1,5 @@
 #include "client_manager.h"
+#include "click_through.h"
 #include "ipc.h"
 
 #include "include/base/cef_callback.h"
@@ -166,6 +167,7 @@ void ClientManager::ShowMainWindow()
         if (auto window = browser_view->GetWindow())
         {
             window->Show();
+            click_through::OnWindowStateChanged(main_browser);
         }
     }
 }

@@ -64,11 +64,28 @@ def patch_files(patch_dir: Path) -> list[Path]:
     return sorted(path for path in patch_dir.rglob("*.patch") if path.is_file())
 
 
+def verify_decoder(cef_dir: Path, patch_dir: Path) -> None:
+    outer = patch_dir / "0010-h264-sei-recovery.patch"
+    inner = cef_dir / "patch/patches/justcef_h264_sei_recovery.patch"
+    for path in (outer, inner):
+        if not path.is_file():
+            raise SystemExit(f"Missing required H.264 decoder patch: {path}")
+    result = subprocess.run(
+        ["git", "apply", "-p0", "--directory=third_party/ffmpeg", "--ignore-whitespace", "--reverse", "--check", "-"],
+        cwd=cef_dir.parent,
+        input=inner.read_bytes().replace(b"\r\n", b"\n"),
+    )
+    if result.returncode:
+        raise SystemExit("Required H.264 recovery patch is missing or incomplete in third_party/ffmpeg")
+    print(f"Verified {inner.name} in {cef_dir.parent / 'third_party/ffmpeg'}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--cef-dir", required=True)
     parser.add_argument("--cef-branch")
     parser.add_argument("--patch-dir")
+    parser.add_argument("--verify-decoder", action="store_true")
     args = parser.parse_args()
 
     cef_dir = Path(args.cef_dir).resolve()
@@ -82,6 +99,10 @@ def main() -> int:
     )
     if not patch_dir.is_dir():
         raise SystemExit(f"Patch directory does not exist: {patch_dir}")
+
+    if args.verify_decoder:
+        verify_decoder(cef_dir, patch_dir)
+        return 0
 
     patches = patch_files(patch_dir)
     if not patches:

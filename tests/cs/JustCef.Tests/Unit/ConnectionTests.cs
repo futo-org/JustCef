@@ -25,7 +25,7 @@ public class ConnectionTests : IDisposable
 
     private async Task<JustCefWindow> CreateWindowAsync(int identifier)
     {
-        var create = Process.CreateWindowAsync("", 0, 0);
+        var create = Process.CreateWindowAsync(new WindowCreateOptions());
         var request = _peer.Take(PacketType.Request, Timeout);
         Assert.Equal((byte)OpcodeController.WindowCreate, request.Opcode);
         Reply(request, Wire.Ok(w => w.Write(identifier)));

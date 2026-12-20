@@ -81,12 +81,13 @@ public static class Vectors
             .Bool(true).Bool(false).Bool(false).Bool(true).Bool(false).Bool(true)
             .I32(320).I32(240).I32(1024).I32(768)
             .Str("https://example.com/").Str("JustCef").Str(null).Str("com.futo.justcef")
-            .Bool(true).U32(5000).U8(1).U32(30000))),
+            .Bool(true).U32(5000).U8(1).U32(30000).Bool(false))),
         new("window_create_ok", N2C, () => Encode.ResponseOk(7, (byte)ControllerOp.WindowCreate, b => b.I32(1))),
         new("load_url", C2N, () => Req(ControllerOp.WindowLoadUrl, b => b.I32(1).Str("https://example.com/next"))),
         new("window_get_size", C2N, () => Req(ControllerOp.WindowGetSize, b => b.I32(1))),
         new("window_get_size_ok", N2C, () => Encode.ResponseOk(7, (byte)ControllerOp.WindowGetSize, b => b.I32(800).I32(600))),
         new("window_set_position", C2N, () => Req(ControllerOp.WindowSetPosition, b => b.I32(1).I32(-100).I32(200))),
+        new("window_set_click_through", C2N, () => Req(ControllerOp.WindowSetClickThrough, b => b.I32(1).U8(2))),
         new("window_set_zoom", C2N, () => Req(ControllerOp.WindowSetZoom, b => b.I32(1).F64(-1.5))),
         new("window_get_zoom_ok", N2C, () => Encode.ResponseOk(7, (byte)ControllerOp.WindowGetZoom, b => b.F64(1.25))),
         new("window_close", C2N, () => Req(ControllerOp.WindowClose, b => b.I32(1).Bool(true))),

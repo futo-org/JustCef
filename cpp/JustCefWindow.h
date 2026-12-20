@@ -45,10 +45,31 @@ struct PdfOptions
     double paper_width = 8.5, paper_height = 11, margin_top = 0.4, margin_bottom = 0.4, margin_left = 0.4, margin_right = 0.4, scale = 1;
     std::string page_ranges;
 };
+enum class DownloadAction { Pause, Resume, Cancel };
+
+struct DownloadUpdate
+{
+    std::uint32_t id;
+    std::string url;
+    std::string path;
+    std::int64_t received_bytes;
+    std::int64_t total_bytes;
+    int percent;
+    bool complete;
+    bool canceled;
+    bool in_progress;
+    bool interrupted;
+    int interrupt_reason;
+    bool paused;
+};
+
+enum class MediaPermission { Microphone = 1, Camera = 2, Both = 3 };
+enum class PermissionSetting { Default, Allow, Block, Ask };
+
 struct MediaPermissionSettings
 {
-    int microphone = 0;
-    int camera = 0;
+    PermissionSetting microphone = PermissionSetting::Default;
+    PermissionSetting camera = PermissionSetting::Default;
 };
 
 class JustCefProcessImpl;
@@ -112,7 +133,7 @@ public:
     Event<LoadingStateChangedInfo> OnLoadingStateChanged;
 
     Event<std::optional<std::string>, std::vector<std::uint8_t>> OnDevToolsEvent;
-    Event<std::string> OnDownloadUpdated; // JSON download status, delivered on the event executor.
+    Event<DownloadUpdate> OnDownloadUpdated;
 
     virtual ~JustCefBrowser();
 
@@ -136,10 +157,9 @@ public:
     asio::awaitable<std::vector<std::uint8_t>> CaptureScreenshotAsync(ScreenshotOptions options = {});
     asio::awaitable<std::vector<std::uint8_t>> PrintToPdfAsync(PdfOptions options = {});
     asio::awaitable<void> StartDownloadAsync(std::string url);
-    asio::awaitable<void> ControlDownloadAsync(std::uint32_t id, std::string action);
+    asio::awaitable<void> ControlDownloadAsync(std::uint32_t id, DownloadAction action);
     asio::awaitable<MediaPermissionSettings> GetMediaPermissionsAsync(std::string origin, std::optional<std::string> top_level_origin = std::nullopt);
-    // permissions: microphone=1, camera=2, both=3; value: default=0, allow=1, block=2, ask=3.
-    asio::awaitable<void> SetMediaPermissionsAsync(std::string origin, int permissions, int value, std::optional<std::string> top_level_origin = std::nullopt);
+    asio::awaitable<void> SetMediaPermissionsAsync(std::string origin, MediaPermission permissions, PermissionSetting value, std::optional<std::string> top_level_origin = std::nullopt);
     asio::awaitable<DevToolsMethodResult> ExecuteDevToolsMethodAsync(std::string method_name, std::optional<std::string> json = std::nullopt);
     asio::awaitable<BrowserResponse> ExecuteBrowserRequestAsync(BrowserRequest request);
     asio::awaitable<void> AddUrlToProxyAsync(std::string url);
@@ -163,6 +183,7 @@ public:
     asio::awaitable<void> WaitForExitAsync() const;
 
 protected:
+    static DownloadUpdate ParseDownloadUpdate(const std::string& json);
     JustCefBrowser(int identifier, std::weak_ptr<WindowCommandTarget> command_target, std::shared_ptr<WindowShared> shared);
 
     int identifier_ = 0;
@@ -183,12 +204,11 @@ public:
     asio::awaitable<void> ActivateAsync();
     asio::awaitable<void> BringToTopAsync();
     asio::awaitable<void> SetAlwaysOnTopAsync(bool always_on_top);
+    asio::awaitable<void> SetClickThroughAsync(ClickThroughMode mode);
     asio::awaitable<void> SetPositionAsync(int x, int y);
     asio::awaitable<Position> GetPositionAsync();
     asio::awaitable<void> SetSizeAsync(int width, int height);
     asio::awaitable<void> SetNextDragFilesAsync(std::vector<std::string> paths);
-    asio::awaitable<void> SetDraggableRegionsAsync(std::optional<std::vector<DraggableRegion>> regions = std::nullopt);
-    asio::awaitable<void> SetCaptionButtonRegionsAsync(std::vector<CaptionButtonRegion> regions = {});
     asio::awaitable<Size> GetSizeAsync();
     asio::awaitable<void> SetFullscreenAsync(bool fullscreen);
     asio::awaitable<std::string> CallBridgeRpcAsync(std::string method, std::optional<std::string> json = std::nullopt);

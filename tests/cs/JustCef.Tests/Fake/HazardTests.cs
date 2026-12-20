@@ -21,7 +21,7 @@ public class HazardTests
         var observed = new Dictionary<int, List<bool>>();
         for (int i = 0; i < 20; i++)
         {
-            var window = await harness.Process.CreateWindowAsync("", 0, 0);
+            var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions());
             var list = new List<bool>();
             observed[window.Identifier] = list;
             window.OnLoadingStateChanged += info =>
@@ -62,10 +62,14 @@ public class HazardTests
             new JsonObject { ["action"] = "notify", ["opcode"] = 3, ["browserId"] = "$new" }));
 
         var proxied = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var window = await harness.Process.CreateWindowAsync("", 0, 0, proxyRequests: true, requestProxy: (_, request) =>
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions
         {
-            proxied.TrySetResult(request.Url);
-            return Task.FromResult<IPCResponse?>(Http.Text("early"));
+            ProxyRequests = true,
+            RequestProxy = (_, request) =>
+            {
+                proxied.TrySetResult(request.Url);
+                return Task.FromResult<IPCResponse?>(Http.Text("early"));
+            },
         });
 
         var loading = new ConcurrentQueue<bool>();
@@ -93,7 +97,7 @@ public class HazardTests
     public Task C3_ResponseBeforeExitAndEofStillCompletes() => TestUtil.RunScenario(async () =>
     {
         await using var harness = await StartAsync();
-        var window = await harness.Process.CreateWindowAsync("", 0, 0);
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions());
         int closeCount = 0;
         window.OnClose += () => Interlocked.Increment(ref closeCount);
         await harness.ConfigureAsync("WindowGetSize", "ok", c => c["afterReply"] = new JsonArray(new JsonObject { ["action"] = "exit" }));
@@ -137,7 +141,7 @@ public class HazardTests
 
             var result = await context.RunAsync(() =>
             {
-                var window = process.CreateWindowAsync("https://app/", 0, 0).Result;
+                var window = process.CreateWindowAsync(new WindowCreateOptions { Url = "https://app/" }).Result;
                 window.OnLoadingStateChanged += _ => eventThread = Environment.CurrentManagedThreadId;
                 var size = window.GetSizeAsync().Result;
                 window.WaitUntilLoadedAsync().Wait();
@@ -165,13 +169,15 @@ public class HazardTests
     public Task C6_HandlerExceptionsAnswerErrorAndKeepWindowOpen() => TestUtil.RunScenario(async () =>
     {
         await using var harness = await StartAsync();
-        var window = await harness.Process.CreateWindowAsync("", 0, 0,
-            proxyRequests: true,
-            requestProxy: (_, _) => throw new InvalidOperationException("proxy boom"),
-            modifyRequests: true,
-            requestModifier: (_, _) => throw new InvalidOperationException("modify boom"),
-            bridgeEnabled: true,
-            bridgeRpcHandler: (_, _, _) => throw new InvalidOperationException("bridge boom"));
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions
+        {
+            ProxyRequests = true,
+            RequestProxy = (_, _) => throw new InvalidOperationException("proxy boom"),
+            ModifyRequests = true,
+            RequestModifier = (_, _) => throw new InvalidOperationException("modify boom"),
+            BridgeEnabled = true,
+            BridgeRpcHandler = (_, _, _) => throw new InvalidOperationException("bridge boom"),
+        });
 
         var proxy = await harness.CommandAsync(new JsonObject { ["cmd"] = "proxyRequest", ["browserId"] = window.Identifier }, "proxyResponse");
         Assert.Equal(1, (int)proxy["status"]!);
@@ -197,7 +203,7 @@ public class HazardTests
     public Task C7_HeldCallTimesOutAndSendsCancel() => TestUtil.RunScenario(async () =>
     {
         await using var harness = await StartAsync(process => process.DefaultCallTimeout = TimeSpan.FromMilliseconds(500));
-        var window = await harness.Process.CreateWindowAsync("", 0, 0);
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions());
         await harness.ConfigureAsync("WindowGetZoom", "hold");
 
         var stopwatch = Stopwatch.StartNew();
@@ -223,7 +229,7 @@ public class HazardTests
 
         var blocked = Task.Run(async () =>
         {
-            var window = await harness.Process.CreateWindowAsync("", 0, 0);
+            var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions());
             var focused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             window.OnFocused += () => focused.TrySetResult();
             inContinuation.TrySetResult();
@@ -232,7 +238,7 @@ public class HazardTests
         });
 
         await inContinuation.Task.WithTimeout(Wait);
-        var second = await harness.Process.CreateWindowAsync("", 0, 0).WithTimeout(Wait);
+        var second = await harness.Process.CreateWindowAsync(new WindowCreateOptions()).WithTimeout(Wait);
         Assert.NotEqual(0, second.Identifier);
 
         release.Set();
@@ -246,13 +252,17 @@ public class HazardTests
     {
         await using var harness = await StartAsync();
         var source = new PatternDataSource(1024);
-        var window = await harness.Process.CreateWindowAsync("", 0, 0, proxyRequests: true, requestProxy: (_, _) => Task.FromResult<IPCResponse?>(new IPCResponse
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions
         {
-            StatusCode = 200,
-            StatusText = "OK",
-            Headers = new Dictionary<string, List<string>> { ["content-length"] = null! },
-            DataSource = source,
-        }));
+            ProxyRequests = true,
+            RequestProxy = (_, _) => Task.FromResult<IPCResponse?>(new IPCResponse
+            {
+                StatusCode = 200,
+                StatusText = "OK",
+                Headers = new Dictionary<string, List<string>> { ["content-length"] = null! },
+                DataSource = source,
+            }),
+        });
 
         var response = await harness.CommandAsync(new JsonObject { ["cmd"] = "proxyRequest", ["browserId"] = window.Identifier, ["url"] = "https://app/broken" }, "proxyResponse");
         Assert.NotEqual(0, (int)response["status"]!);
@@ -263,7 +273,7 @@ public class HazardTests
     public Task C8_GrandchildHoldingPipesStillFailsPendingCalls() => TestUtil.RunScenario(async () =>
     {
         await using var harness = await StartAsync();
-        var window = await harness.Process.CreateWindowAsync("", 0, 0);
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions());
         int closeCount = 0;
         window.OnClose += () => Interlocked.Increment(ref closeCount);
         await harness.ConfigureAsync("WindowGetZoom", "hold");
@@ -303,7 +313,7 @@ public class HazardTests
         var closeCounts = new ConcurrentDictionary<int, int>();
         for (int i = 0; i < 5; i++)
         {
-            var window = await harness.Process.CreateWindowAsync("", 0, 0);
+            var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions());
             closeCounts[window.Identifier] = 0;
             window.OnClose += () => closeCounts.AddOrUpdate(window.Identifier, 1, (_, v) => v + 1);
             windows.Add(window);
@@ -348,31 +358,34 @@ public class HazardTests
         var threads = new ConcurrentBag<(string Where, int Thread)>();
         void Record(string where) => threads.Add((where, Environment.CurrentManagedThreadId));
 
-        var window = await harness.Process.CreateWindowAsync("https://app/", 0, 0,
-            proxyRequests: true,
-            requestProxy: (_, _) =>
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions
+        {
+            Url = "https://app/",
+            ProxyRequests = true,
+            RequestProxy = (_, _) =>
             {
                 Record("proxy");
                 return Task.FromResult<IPCResponse?>(Http.Text("x"));
             },
-            modifyRequests: true,
-            requestModifier: (_, request) =>
+            ModifyRequests = true,
+            RequestModifier = (_, request) =>
             {
                 Record("modify");
                 return request;
             },
-            bridgeEnabled: true,
-            bridgeRpcHandler: (_, _, _) =>
+            BridgeEnabled = true,
+            BridgeRpcHandler = (_, _, _) =>
             {
                 Record("bridge");
                 return Task.FromResult<string?>("1");
             },
-            viewsEnabled: true,
-            viewCreatedHandler: _ =>
+            ViewsEnabled = true,
+            ViewCreatedHandler = _ =>
             {
                 Record("view");
                 return Task.CompletedTask;
-            });
+            },
+        });
         Record("createContinuation");
         window.OnLoadingStateChanged += _ => Record("loading");
         window.OnFocused += () => Record("focused");
@@ -437,7 +450,7 @@ public class HazardTests
     public Task NavigateFailsOnMainFrameErrorButIgnoresAborted() => TestUtil.RunScenario(async () =>
     {
         await using var harness = await StartAsync();
-        var window = await harness.Process.CreateWindowAsync("", 0, 0);
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions());
 
         await harness.ConfigureAsync("WindowLoadUrl", "ok", c => c["afterReply"] = new JsonArray(
             new JsonObject { ["action"] = "notify", ["opcode"] = 17, ["browserId"] = window.Identifier, ["isLoading"] = true },
@@ -460,7 +473,7 @@ public class HazardTests
     public Task DisposeExitsChildCleanly() => TestUtil.RunScenario(async () =>
     {
         var harness = await StartAsync();
-        var window = await harness.Process.CreateWindowAsync("", 0, 0);
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions());
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         window.OnClose += () => closed.TrySetResult();
         harness.Process.Dispose();

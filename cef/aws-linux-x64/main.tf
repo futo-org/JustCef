@@ -111,33 +111,8 @@ resource "aws_instance" "ubuntu" {
   }
 
   provisioner "file" {
-    source      = "../patches/apply_cef_patches.py"
-    destination = "/home/ubuntu/code/cefbuilder/patches/apply_cef_patches.py"
-  }
-
-  provisioner "file" {
-    source      = "../patches/cef/0001-file-paths.patch"
-    destination = "/home/ubuntu/code/cefbuilder/patches/cef/0001-file-paths.patch"
-  }
-
-  provisioner "file" {
-    source      = "../patches/cef/0002-wayland-frameless.patch"
-    destination = "/home/ubuntu/code/cefbuilder/patches/cef/0002-wayland-frameless.patch"
-  }
-
-  provisioner "file" {
-    source      = "../patches/cef/0003-caption-button-regions.patch"
-    destination = "/home/ubuntu/code/cefbuilder/patches/cef/0003-caption-button-regions.patch"
-  }
-
-  provisioner "file" {
-    source      = "../patches/cef/0004-native-file-drag.patch"
-    destination = "/home/ubuntu/code/cefbuilder/patches/cef/0004-native-file-drag.patch"
-  }
-
-  provisioner "file" {
-    source      = "../patches/cef/0005-linux-windowing-backend.patch"
-    destination = "/home/ubuntu/code/cefbuilder/patches/cef/0005-linux-windowing-backend.patch"
+    source      = "../patches/"
+    destination = "/home/ubuntu/code/cefbuilder/patches"
   }
 
   provisioner "file" {

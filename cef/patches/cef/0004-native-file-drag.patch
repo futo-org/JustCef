@@ -22,10 +22,10 @@ index cd354d782960c92b26e663330bfbfdf95c761d97..344b02e14214f73df3073ff23f3cdac6
    /// Called whenever draggable regions for the browser window change. These can
    /// be specified using the '-webkit-app-region: drag/no-drag' CSS-property. If
 diff --git a/libcef/browser/chrome/chrome_content_browser_client_cef.cc b/libcef/browser/chrome/chrome_content_browser_client_cef.cc
-index 3febdad9fbc90f80fd418f32da6f725707700bcb..f6fc316b1481366b3670ee3be14f767211295b84 100644
+index f990219..5fafc4a 100644
 --- a/libcef/browser/chrome/chrome_content_browser_client_cef.cc
 +++ b/libcef/browser/chrome/chrome_content_browser_client_cef.cc
-@@ -318,6 +318,37 @@ void ChromeContentBrowserClientCef::AllowCertificateError(
+@@ -341,6 +341,37 @@ void ChromeContentBrowserClientCef::AllowCertificateError(
        strict_enforcement, std::move(returned_callback));
  }
 
@@ -62,13 +62,13 @@ index 3febdad9fbc90f80fd418f32da6f725707700bcb..f6fc316b1481366b3670ee3be14f7672
 +
  base::OnceClosure ChromeContentBrowserClientCef::SelectClientCertificate(
      content::BrowserContext* browser_context,
-     int process_id,
+     content::ChildProcessId process_id,
 diff --git a/libcef/browser/chrome/chrome_content_browser_client_cef.h b/libcef/browser/chrome/chrome_content_browser_client_cef.h
-index 5fdb4d8d4eab9a0fbc5a9f5a1ab1670a0df2adee..fc8fe673cb5151482c761e192972fdb8af7cc933 100644
+index c7dc803..134932a 100644
 --- a/libcef/browser/chrome/chrome_content_browser_client_cef.h
 +++ b/libcef/browser/chrome/chrome_content_browser_client_cef.h
-@@ -27,6 +27,8 @@ class ChromeContentBrowserClientCef : public ChromeContentBrowserClient {
-   ~ChromeContentBrowserClientCef() override;
+@@ -31,6 +31,8 @@ class ChromeContentBrowserClientCef : public ChromeContentBrowserClient {
+ #endif
 
    void CleanupOnUIThread() override;
 +  bool OverrideDragFilePaths(content::RenderFrameHost& source_frame,
@@ -92,15 +92,14 @@ index 92cd766431d645a085d133741c2cb871eace230d..14ab5d9860f17157c02f53c4716c5496
      'name': 'gritsettings',
 diff --git a/patch/patches/justcef_native_file_drag.patch b/patch/patches/justcef_native_file_drag.patch
 new file mode 100644
-index 0000000000000000000000000000000000000000..9a56ae8cf3ba10f297e933d2cae27bfda45aa708
+index 0000000..b3615a1
 --- /dev/null
 +++ b/patch/patches/justcef_native_file_drag.patch
-@@ -0,0 +1,400 @@
+@@ -0,0 +1,395 @@
 +diff --git content/browser/renderer_host/render_widget_host_impl.cc content/browser/renderer_host/render_widget_host_impl.cc
-+index 5d7ac29023337fa551f106c4d41b190d7bc6bf48..2535d07745736073e55bb2c5fe5f98146bd99815 100644
 +--- content/browser/renderer_host/render_widget_host_impl.cc
 ++++ content/browser/renderer_host/render_widget_host_impl.cc
-+@@ -108,6 +108,7 @@
++@@ -113,6 +113,7 @@
 + #include "content/public/browser/render_widget_host_observer.h"
 + #include "content/public/browser/storage_partition.h"
 + #include "content/public/browser/tracked_element_observer.h"
@@ -108,7 +107,7 @@ index 0000000000000000000000000000000000000000..9a56ae8cf3ba10f297e933d2cae27bfd
 + #include "content/public/common/content_client.h"
 + #include "content/public/common/content_constants.h"
 + #include "content/public/common/content_features.h"
-+@@ -3160,6 +3161,50 @@ void RenderWidgetHostImpl::StartDragging(
++@@ -3251,6 +3252,49 @@ void RenderWidgetHostImpl::StartDragging(
 +     DragSourceSystemDragEnded();
 +     return;
 +   }
@@ -155,11 +154,10 @@ index 0000000000000000000000000000000000000000..9a56ae8cf3ba10f297e933d2cae27bfd
 ++    }
 ++    drag_operations_mask = blink::kDragOperationCopy;
 ++  }
-++
-+   float scale = GetScaleFactorForView(GetView());
-+   gfx::ImageSkia image = gfx::ImageSkia::CreateFromBitmap(bitmap, scale);
-+   gfx::Vector2d offset = cursor_offset_in_dip;
-+@@ -3175,8 +3220,8 @@ void RenderWidgetHostImpl::StartDragging(
++
++   if (delegate_) {
++     delegate_->OnStartDragging(&filtered_data,
++@@ -3271,8 +3315,8 @@ void RenderWidgetHostImpl::StartDragging(
 +   scaled_rect.Scale(scale);
 +   rect = gfx::ToRoundedRect(scaled_rect);
 + #endif
@@ -171,10 +169,9 @@ index 0000000000000000000000000000000000000000..9a56ae8cf3ba10f297e933d2cae27bfd
 +
 + #if BUILDFLAG(IS_ANDROID)
 +diff --git content/browser/renderer_host/render_widget_host_unittest.cc content/browser/renderer_host/render_widget_host_unittest.cc
-+index d97f7781b66e799a528e4d9b79d4cfedba5bf131..4a0dac6c95bc94b7897207fb27a50653666729cb 100644
 +--- content/browser/renderer_host/render_widget_host_unittest.cc
 ++++ content/browser/renderer_host/render_widget_host_unittest.cc
-+@@ -296,6 +296,7 @@ class MockRenderViewHostDelegateView : public RenderViewHostDelegateView {
++@@ -301,6 +301,7 @@ class MockRenderViewHostDelegateView : public RenderViewHostDelegateView {
 +
 +   int start_dragging_count() const { return start_dragging_count_; }
 +   const DropData& drop_data() const { return drop_data_; }
@@ -182,7 +179,7 @@ index 0000000000000000000000000000000000000000..9a56ae8cf3ba10f297e933d2cae27bfd
 +
 +   // RenderViewHostDelegateView:
 +   void StartDragging(
-+@@ -308,11 +309,13 @@ class MockRenderViewHostDelegateView : public RenderViewHostDelegateView {
++@@ -313,11 +314,13 @@ class MockRenderViewHostDelegateView : public RenderViewHostDelegateView {
 +       const blink::mojom::DragEventSourceInfo& event_info) override {
 +     ++start_dragging_count_;
 +     drop_data_ = drop_data;
@@ -196,7 +193,7 @@ index 0000000000000000000000000000000000000000..9a56ae8cf3ba10f297e933d2cae27bfd
 + };
 +
 + // FakeRenderFrameMetadataObserver -----------------------------------------
-+@@ -2288,6 +2291,23 @@ TEST_F(RenderWidgetHostTest, VisualProperties) {
++@@ -2556,6 +2559,23 @@ TEST_F(RenderWidgetHostTest, VisualProperties) {
 +
 + class DragTestContentBrowserClient : public ContentBrowserClient {
 +  public:
@@ -220,7 +217,7 @@ index 0000000000000000000000000000000000000000..9a56ae8cf3ba10f297e933d2cae27bfd
 +   // The default implementation returns `false`, but this means that
 +   // `CanRequestURL()` for a URL with a file scheme ends up returning true,
 +   // since `ChildProcessSecurityPolicy` assumes that unhandled schemes are
-+@@ -2369,6 +2389,12 @@ class RenderWidgetHostDragTest : public RenderViewHostImplTestHarness {
++@@ -2637,6 +2657,12 @@ class RenderWidgetHostDragTest : public RenderViewHostImplTestHarness {
 +   }
 +
 +   const DropData& drop_data() const { return mock_delegate_view_.drop_data(); }
@@ -233,7 +230,7 @@ index 0000000000000000000000000000000000000000..9a56ae8cf3ba10f297e933d2cae27bfd
 +
 +  private:
 +   DragTestContentBrowserClient drag_browser_client_;
-+@@ -2376,6 +2402,133 @@ class RenderWidgetHostDragTest : public RenderViewHostImplTestHarness {
++@@ -2644,6 +2670,133 @@ class RenderWidgetHostDragTest : public RenderViewHostImplTestHarness {
 +   MockRenderViewHostDelegateView mock_delegate_view_;
 + };
 +
@@ -368,10 +365,9 @@ index 0000000000000000000000000000000000000000..9a56ae8cf3ba10f297e933d2cae27bfd
 + TEST_F(RenderWidgetHostDragTest, RendererExitedNoDrag) {
 +   EXPECT_EQ(start_dragging_count(), 0);
 +diff --git content/public/browser/content_browser_client.cc content/public/browser/content_browser_client.cc
-+index 6499e2f1fedb93031d97e3142404b4c3759e237e..c30a07d90b69d6a6d20caf98c9e62a8b7d9c07bc 100644
 +--- content/public/browser/content_browser_client.cc
 ++++ content/public/browser/content_browser_client.cc
-+@@ -1549,6 +1549,12 @@ bool ContentBrowserClient::IsDragAllowedByPolicy(
++@@ -1562,6 +1562,12 @@ bool ContentBrowserClient::IsDragAllowedByPolicy(
 +   return true;
 + }
 +
@@ -385,10 +381,9 @@ index 0000000000000000000000000000000000000000..9a56ae8cf3ba10f297e933d2cae27bfd
 + XrIntegrationClient* ContentBrowserClient::GetXrIntegrationClient() {
 +   return nullptr;
 +diff --git content/public/browser/content_browser_client.h content/public/browser/content_browser_client.h
-+index 933ff42f840d51de2ffa0b65a75405b957b06204..8ff029b16a639a4e374b5b910aaa68120955b6a3 100644
 +--- content/public/browser/content_browser_client.h
 ++++ content/public/browser/content_browser_client.h
-+@@ -330,6 +330,9 @@ class CONTENT_EXPORT ContentBrowserClient {
++@@ -331,6 +331,9 @@ class CONTENT_EXPORT ContentBrowserClient {
 +   virtual bool IsDragAllowedByPolicy(const ClipboardEndpoint& source,
 +                                      const struct DropData& drop_data);
 +
@@ -409,7 +404,7 @@ index 0000000000000000000000000000000000000000..9a56ae8cf3ba10f297e933d2cae27bfd
 + #include "base/files/file_util.h"
 + #include "base/files/scoped_temp_dir.h"
 + #import "base/mac/mac_util.h"
-+@@ -304,6 +305,14 @@
++@@ -306,6 +307,14 @@ gfx::PointF GetSanitizedFlippedPoint(NSPoint point, CGFloat height) {
 +     [draggingItems addObject:urlItem];
 +   }
 +
@@ -427,8 +422,8 @@ index 0000000000000000000000000000000000000000..9a56ae8cf3ba10f297e933d2cae27bfd
 +diff --git content/app_shim_remote_cocoa/web_drag_source_mac.mm content/app_shim_remote_cocoa/web_drag_source_mac.mm
 +--- content/app_shim_remote_cocoa/web_drag_source_mac.mm
 ++++ content/app_shim_remote_cocoa/web_drag_source_mac.mm
-+@@ -105,6 +105,10 @@
-+     [writableTypes addObject:ui::kUTTypeChromiumPrivilegedInitiatedDrag];
++@@ -108,6 +108,10 @@
++     [writableTypes addObject:ui::kUTTypeChromiumDragId];
 +   }
 +
 ++  if (!_dropData.filenames.empty()) {
@@ -438,7 +433,7 @@ index 0000000000000000000000000000000000000000..9a56ae8cf3ba10f297e933d2cae27bfd
 +   // URL (and title).
 +   if (!_dropData.url_infos.empty()) {
 +     [writableTypes addObject:NSPasteboardTypeURL];
-+@@ -205,6 +209,14 @@
++@@ -208,6 +212,14 @@
 + }
 +
 + - (id)pasteboardPropertyListForType:(NSPasteboardType)type {
@@ -456,7 +451,7 @@ index 0000000000000000000000000000000000000000..9a56ae8cf3ba10f297e933d2cae27bfd
 +diff --git content/browser/web_contents/web_drag_source_mac_unittest.mm content/browser/web_contents/web_drag_source_mac_unittest.mm
 +--- content/browser/web_contents/web_drag_source_mac_unittest.mm
 ++++ content/browser/web_contents/web_drag_source_mac_unittest.mm
-+@@ -71,4 +71,39 @@
++@@ -71,4 +71,39 @@ TEST_F(WebDragSourceMacTest, MultipleURLsPrimaryItemCarriesFullList) {
 +   EXPECT_NSEQ((@[ @"Chromium", @"Mozilla", @"WebKit" ]), array[1]);
 + }
 +

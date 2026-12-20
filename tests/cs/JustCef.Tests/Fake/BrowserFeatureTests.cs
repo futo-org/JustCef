@@ -11,7 +11,7 @@ public class BrowserFeatureTests
     public Task DecisionCanCallNativeWithoutDeadlocking() => TestUtil.RunScenario(async () =>
     {
         await using var harness = await FakeNativeHarness.StartAsync();
-        var window = await harness.Process.CreateWindowAsync("https://app/", 320, 240);
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions { Url = "https://app/", MinimumWidth = 320, MinimumHeight = 240 });
         window.SetBrowserRequestHandler(async (request, token) => {
             Assert.Equal("permission", request.Kind);
             Assert.Equal("https://camera.test", request.Detail.GetProperty("origin").GetString());
@@ -30,7 +30,7 @@ public class BrowserFeatureTests
     public Task RemoteCancellationCancelsDecisionToken() => TestUtil.RunScenario(async () =>
     {
         await using var harness = await FakeNativeHarness.StartAsync();
-        var window = await harness.Process.CreateWindowAsync("https://app/", 320, 240);
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions { Url = "https://app/", MinimumWidth = 320, MinimumHeight = 240 });
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         window.SetBrowserRequestHandler(async (_, token) => {
@@ -51,7 +51,7 @@ public class BrowserFeatureTests
     public Task DisconnectCancelsDecisionEvenWhenCloseSubscriberThrows() => TestUtil.RunScenario(async () =>
     {
         await using var harness = await FakeNativeHarness.StartAsync();
-        var window = await harness.Process.CreateWindowAsync("https://app/", 320, 240);
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions { Url = "https://app/", MinimumWidth = 320, MinimumHeight = 240 });
         window.OnClose += () => throw new InvalidOperationException("subscriber failure");
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -71,7 +71,7 @@ public class BrowserFeatureTests
     public Task PrintAndWindowPolicyUseTheSelectedBrowser() => TestUtil.RunScenario(async () =>
     {
         await using var harness = await FakeNativeHarness.StartAsync();
-        var window = await harness.Process.CreateWindowAsync("https://app/", 320, 240);
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions { Url = "https://app/", MinimumWidth = 320, MinimumHeight = 240 });
         await window.PrintAsync();
         await window.SetNewWindowsAllowedAsync(true, interceptRequests: true);
         await harness.WaitForEventAsync(e => FakeNativeHarness.Name(e) == "browserCommand" && (string?)e["name"] == "windowOpenPolicy");
@@ -84,14 +84,16 @@ public class BrowserFeatureTests
     public Task DownloadUpdatesKeepWireOrder() => TestUtil.RunScenario(async () =>
     {
         await using var harness = await FakeNativeHarness.StartAsync();
-        var window = await harness.Process.CreateWindowAsync("https://app/", 320, 240);
-        var received = new System.Collections.Concurrent.ConcurrentQueue<int>();
-        window.OnDownloadUpdated += status => received.Enqueue(status.GetProperty("receivedBytes").GetInt32());
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions { Url = "https://app/", MinimumWidth = 320, MinimumHeight = 240 });
+        var received = new System.Collections.Concurrent.ConcurrentQueue<DownloadUpdate>();
+        window.OnDownloadUpdated += received.Enqueue;
         for (int i = 0; i < 200; ++i)
             await harness.SendAsync(new JsonObject { ["cmd"] = "downloadUpdate", ["browserId"] = window.Identifier,
-                ["json"] = $"{{\"id\":1,\"receivedBytes\":{i},\"complete\":{(i == 199 ? "true" : "false")}}}" });
+                ["json"] = $"{{\"id\":1,\"receivedBytes\":{5000000000L + i},\"complete\":{(i == 199 ? "true" : "false")}}}" });
         await TestUtil.WaitUntil(() => received.Count == 200, FakeNativeHarness.DefaultWait, "all download updates delivered");
-        Assert.Equal(Enumerable.Range(0, 200), received);
+        Assert.Equal(Enumerable.Range(0, 200).Select(i => 5000000000L + i), received.Select(update => update.ReceivedBytes));
+        Assert.True(received.Last().Complete);
+        Assert.Equal(1u, received.Last().Id);
         Assert.Equal(0, await harness.ViolationsAsync());
     }, TimeSpan.FromSeconds(60));
 
@@ -99,13 +101,13 @@ public class BrowserFeatureTests
     public Task CapturePermissionAndDownloadBindingsPreserveOptions() => TestUtil.RunScenario(async () =>
     {
         await using var harness = await FakeNativeHarness.StartAsync();
-        var window = await harness.Process.CreateWindowAsync("https://app/", 320, 240);
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions { Url = "https://app/", MinimumWidth = 320, MinimumHeight = 240 });
         Assert.Equal(new byte[] { 1, 2, 3, 4 }, await window.CaptureScreenshotAsync(new(FullPage: true, Format: "webp", Quality: 37)));
         Assert.Equal("%PDF-", System.Text.Encoding.ASCII.GetString(await window.PrintToPdfAsync(new(Landscape: true, PageRanges: "2-3", Scale: 1.5, PreferCssPageSize: true))));
         await window.SetMediaPermissionsAsync("https://request.test", MediaPermission.Camera, PermissionSetting.Block, topLevelOrigin: "https://top.test");
         Assert.Equal(new MediaPermissionSettings(PermissionSetting.Allow, PermissionSetting.Block), await window.GetMediaPermissionsAsync("https://request.test"));
         await window.StartDownloadAsync("https://files.test/spaced%20file.bin");
-        foreach (var action in new[] { "pause", "resume", "cancel" })
+        foreach (var action in Enum.GetValues<DownloadAction>())
             await window.ControlDownloadAsync(42, action);
         await harness.WaitForEventAsync(e => FakeNativeHarness.Name(e) == "browserCommand" && (string?)e["name"] == "downloadControl" && (string?)e["options"]!["action"] == "cancel");
         var commands = harness.EventsNamed("browserCommand");
@@ -128,7 +130,7 @@ public class BrowserFeatureTests
         Assert.Equal(1.5, (double)pdf["options"]!["scale"]!);
         await Assert.ThrowsAsync<ArgumentException>(() => window.CaptureScreenshotAsync(new(Format: "gif")));
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => window.CaptureScreenshotAsync(new(Quality: 101)));
-        await Assert.ThrowsAsync<ArgumentException>(() => window.ControlDownloadAsync(42, "invalid"));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => window.ControlDownloadAsync(42, (DownloadAction)99));
         Assert.Equal(0, await harness.ViolationsAsync());
     }, TimeSpan.FromSeconds(60));
 

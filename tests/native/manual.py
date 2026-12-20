@@ -96,10 +96,6 @@ def main():
                     elif method == 'check_copies':
                         count = sum((target / file.name).is_file() and (target / file.name).read_bytes() == file.read_bytes() for file in files)
                         result = dict(ok=count == len(files), count=count)
-                    elif method == 'drag_off':
-                        request(ctl, C['SetDraggableRegions'], W().i32(wid).b1(True).u32(0).b)
-                    elif method == 'drag_css':
-                        request(ctl, C['SetDraggableRegions'], W().i32(wid).b1(False).b)
                     elif method in ('fullscreen', 'exit_fullscreen'):
                         current = Rd(request(ctl, C['Debug'], W().u8(4).u32(wid).b)).b1()
                         request(ctl, 31, W().i32(wid).b1(not current if method == 'fullscreen' else False).b)

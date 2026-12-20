@@ -62,6 +62,7 @@ endif()
 
 # Set properties common to all example targets.
 macro(SET_DOTCEF_PROPERTIES target)
+  target_compile_definitions(${target} PRIVATE JUSTCEF_NATIVE_VERSION=24)
   # Output all binaries to the configuration-specific build directory.
   set_target_properties(${target} PROPERTIES
                         ARCHIVE_OUTPUT_DIRECTORY "${CEF_TARGET_OUT_DIR}"
@@ -84,8 +85,6 @@ endmacro()
 macro(SET_DOTCEF_EXECUTABLE_TARGET_PROPERTIES target)
   SET_EXECUTABLE_TARGET_PROPERTIES(${target})
   SET_DOTCEF_PROPERTIES(${target})
-
-  target_compile_definitions(${target} PRIVATE JUSTCEF_NATIVE_VERSION=23)
 
   if(OS_LINUX)
     # Set rpath so that libraries can be placed next to the executable.
@@ -127,6 +126,9 @@ set(DOTCEF_SRCS
   bridge.h
   browser_features.cc
   browser_features.h
+  click_through.cc
+  click_through.h
+  click_through_common.h
   screenshot_capture.cc
   screenshot_capture.h
   custom_schemes.h
@@ -175,8 +177,12 @@ if(OS_LINUX)
     ${DOTCEF_SRCS}
     app_other.cc
     app_renderer.cc
+    caption_buttons.cc
+    caption_buttons.h
     justcef_view_renderer.cc
     justcef_view_renderer.h
+    click_through_renderer.cc
+    click_through_renderer.h
     client_util_linux.cc
     main_linux.cc
     resource_util_linux.cc
@@ -187,8 +193,12 @@ elseif(OS_WINDOWS)
     ${DOTCEF_SRCS}
     app_other.cc
     app_renderer.cc
+    caption_buttons.cc
+    caption_buttons.h
     justcef_view_renderer.cc
     justcef_view_renderer.h
+    click_through_renderer.cc
+    click_through_renderer.h
     client_util_win.cc
     main_win.cc
     resource_util_win.cc
@@ -212,11 +222,15 @@ elseif(OS_MAC)
     process_helper_mac.h
     app_other.cc
     app_renderer.cc
+    caption_buttons.cc
+    caption_buttons.h
     bridge.cc
     bridge.h
     justcef_view_common.h
     justcef_view_renderer.cc
     justcef_view_renderer.h
+    click_through_renderer.cc
+    click_through_renderer.h
     )
 endif()
 

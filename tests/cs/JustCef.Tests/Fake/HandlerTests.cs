@@ -15,17 +15,21 @@ public class HandlerTests
     public Task BridgeRpcFromJavaScript() => TestUtil.RunScenario(async () =>
     {
         await using var harness = await StartAsync();
-        var window = await harness.Process.CreateWindowAsync("", 0, 0, bridgeEnabled: true, bridgeRpcHandler: async (w, method, json) =>
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions
         {
-            await Task.Yield();
-            return method switch
+            BridgeEnabled = true,
+            BridgeRpcHandler = async (w, method, json) =>
             {
-                "add" => "3",
-                "size" => $"{{\"width\":{(await w.GetSizeAsync()).Width}}}",
-                "echo" => json,
-                "nothing" => null,
-                _ => throw new InvalidOperationException($"unknown method {method}")
-            };
+                await Task.Yield();
+                return method switch
+                {
+                    "add" => "3",
+                    "size" => $"{{\"width\":{(await w.GetSizeAsync()).Width}}}",
+                    "echo" => json,
+                    "nothing" => null,
+                    _ => throw new InvalidOperationException($"unknown method {method}")
+                };
+            },
         });
 
         var add = await harness.CommandAsync(new JsonObject { ["cmd"] = "bridgeRpc", ["browserId"] = window.Identifier, ["method"] = "add", ["json"] = "[1,2]" }, "bridgeRpcResponse");
@@ -59,12 +63,16 @@ public class HandlerTests
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var window = await harness.Process.CreateWindowAsync("", 0, 0, bridgeEnabled: true, bridgeRpcHandler: async (_, _, _) =>
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions
         {
-            started.TrySetResult();
-            await release.Task;
-            finished.TrySetResult();
-            return "1";
+            BridgeEnabled = true,
+            BridgeRpcHandler = async (_, _, _) =>
+            {
+                started.TrySetResult();
+                await release.Task;
+                finished.TrySetResult();
+                return "1";
+            },
         });
 
         var response = harness.WaitForEventAsync(e => Name(e) == "bridgeRpcResponse");
@@ -87,7 +95,7 @@ public class HandlerTests
     public Task ControllerBridgeAndDevToolsLargeResults() => TestUtil.RunScenario(async () =>
     {
         await using var harness = await StartAsync();
-        var window = await harness.Process.CreateWindowAsync("", 0, 0, bridgeEnabled: true);
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions { BridgeEnabled = true });
 
         Assert.Equal("null", await window.CallBridgeRpcAsync("anything", "[1]"));
 
@@ -114,17 +122,22 @@ public class HandlerTests
     public Task ModifyRequestRoundTrip() => TestUtil.RunScenario(async () =>
     {
         await using var harness = await StartAsync();
-        var window = await harness.Process.CreateWindowAsync("", 0, 0, modifyRequests: true, modifyRequestBody: true, requestModifier: (_, request) =>
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions
         {
-            Thread.Sleep(50);
-            if (request.Url.EndsWith("skip"))
-                return null;
+            ModifyRequests = true,
+            ModifyRequestBody = true,
+            RequestModifier = (_, request) =>
+            {
+                Thread.Sleep(50);
+                if (request.Url.EndsWith("skip"))
+                    return null;
 
-            request.Url = request.Url + "?modified=1";
-            request.Method = "POST";
-            request.Headers["X-Added"] = new List<string> { "1" };
-            request.Elements.Add(new IPCProxyBodyElementBytes(Encoding.UTF8.GetBytes("tail")));
-            return request;
+                request.Url = request.Url + "?modified=1";
+                request.Method = "POST";
+                request.Headers["X-Added"] = new List<string> { "1" };
+                request.Elements.Add(new IPCProxyBodyElementBytes(Encoding.UTF8.GetBytes("tail")));
+                return request;
+            },
         });
 
         var response = await harness.CommandAsync(new JsonObject
@@ -165,10 +178,14 @@ public class HandlerTests
     {
         await using var harness = await StartAsync();
         IPCRequest? seen = null;
-        var window = await harness.Process.CreateWindowAsync("", 0, 0, proxyRequests: true, requestProxy: (_, request) =>
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions
         {
-            seen = request;
-            return Task.FromResult(request.Url.EndsWith("none") ? null : Http.Text("hello"));
+            ProxyRequests = true,
+            RequestProxy = (_, request) =>
+            {
+                seen = request;
+                return Task.FromResult(request.Url.EndsWith("none") ? null : Http.Text("hello"));
+            },
         });
 
         var response = await harness.CommandAsync(new JsonObject
@@ -205,23 +222,27 @@ public class HandlerTests
     {
         await using var harness = await StartAsync();
         var proxiedByView = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var window = await harness.Process.CreateWindowAsync("", 0, 0, viewsEnabled: true, viewCreatedHandler: async view =>
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions
         {
-            await Task.Delay(10);
-            switch (view.Identifier)
+            ViewsEnabled = true,
+            ViewCreatedHandler = async view =>
             {
-                case 10:
-                    view.SetRequestProxy((v, _) =>
-                    {
-                        proxiedByView.TrySetResult(v.Identifier);
-                        return Task.FromResult<IPCResponse?>(Http.Text("view"));
-                    });
-                    break;
-                case 11:
-                    throw new InvalidOperationException("view denied");
-                default:
-                    throw new InvalidOperationException("view boom");
-            }
+                await Task.Delay(10);
+                switch (view.Identifier)
+                {
+                    case 10:
+                        view.SetRequestProxy((v, _) =>
+                        {
+                            proxiedByView.TrySetResult(v.Identifier);
+                            return Task.FromResult<IPCResponse?>(Http.Text("view"));
+                        });
+                        break;
+                    case 11:
+                        throw new InvalidOperationException("view denied");
+                    default:
+                        throw new InvalidOperationException("view boom");
+                }
+            },
         });
 
         var allowed = await harness.CommandAsync(new JsonObject { ["cmd"] = "viewCreated", ["parentId"] = window.Identifier, ["viewId"] = 10, ["src"] = "https://app/view" }, "viewCreatedResponse");
@@ -268,7 +289,7 @@ public class HandlerTests
     public Task EventsArriveInOrderWithPayloads() => TestUtil.RunScenario(async () =>
     {
         await using var harness = await StartAsync();
-        var window = await harness.Process.CreateWindowAsync("", 0, 0);
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions());
         var log = new System.Collections.Concurrent.ConcurrentQueue<string>();
         window.OnFocused += () => log.Enqueue("focused");
         window.OnUnfocused += () => log.Enqueue("unfocused");
@@ -308,7 +329,7 @@ public class HandlerTests
     public Task PickersHaveNoDefaultTimeout() => TestUtil.RunScenario(async () =>
     {
         await using var harness = await StartAsync(process => process.DefaultCallTimeout = TimeSpan.FromMilliseconds(300));
-        var window = await harness.Process.CreateWindowAsync("", 0, 0);
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions());
         await harness.ConfigureAsync("PickDirectory", "ok", c => c["delayMs"] = 1000);
         await harness.ConfigureAsync("PickFile", "ok", c => c["delayMs"] = 1000);
         Assert.Equal("", await window.PickDirectoryAsync().WithTimeout(Wait));

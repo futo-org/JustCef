@@ -2,6 +2,7 @@
 #define CEF_DOTCEF_CLIENT_BASE_H_
 
 #include "include/cef_client.h"
+#include "include/views/cef_display.h"
 
 #include <functional>
 
@@ -32,6 +33,9 @@ void PlatformSetWindowSize(CefRefPtr<CefBrowser> browser, const CefSize& size);
 CefPoint PlatformGetWindowPosition(CefRefPtr<CefBrowser> browser);
 void PlatformSetWindowPosition(CefRefPtr<CefBrowser> browser, const CefPoint& position);
 void PlatformWindowRequestFocus(CefRefPtr<CefBrowser> browser);
+bool PlatformSupportsWindowTransparency();
+bool PlatformGetCursorState(CefPoint& screen_dip, bool& button_down);
+bool PlatformUsesInputRegionForClickThrough();
 #if defined(OS_MAC)
 void PlatformPostDebugMouseUp(CefRefPtr<CefBrowser> browser, int x, int y);
 #endif

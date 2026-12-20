@@ -37,6 +37,12 @@ message(STATUS "CMAKE_SYSTEM_PROCESSOR: ${CMAKE_SYSTEM_PROCESSOR}")
 
 # Determine the platform.
 if("${CMAKE_SYSTEM_NAME}" STREQUAL "Darwin")
+  if(NOT PROJECT_ARCH AND CMAKE_OSX_ARCHITECTURES)
+    if(NOT CMAKE_OSX_ARCHITECTURES MATCHES "^(arm64|x86_64)$")
+      message(FATAL_ERROR "Select a single CEF architecture: arm64 or x86_64.")
+    endif()
+    set(PROJECT_ARCH "${CMAKE_OSX_ARCHITECTURES}")
+  endif()
   if("${PROJECT_ARCH}" STREQUAL "arm64")
     set(CEF_PLATFORM "macosarm64")
   elseif("${PROJECT_ARCH}" STREQUAL "x86_64")
@@ -77,9 +83,32 @@ endif()
 # Add this project's cmake/ directory to the module path.
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
-# Download and extract the CEF binary distribution (executes UnpackCEF.cmake).
-include(UnpackCEF)
-UnpackCEF("${CEF_PLATFORM}" "${CEF_VERSION}" "${CMAKE_SOURCE_DIR}/third_party/cef")
+set(JUSTCEF_CEF_ROOT "" CACHE PATH "Path to an extracted JustCef-patched CEF binary distribution")
+if(JUSTCEF_CEF_ROOT)
+  get_filename_component(CEF_ROOT "${JUSTCEF_CEF_ROOT}" ABSOLUTE)
+  set(CEF_ROOT "${CEF_ROOT}" CACHE INTERNAL "CEF_ROOT" FORCE)
+else()
+  include(UnpackCEF)
+  UnpackCEF("${CEF_PLATFORM}" "${CEF_VERSION}" "${CMAKE_SOURCE_DIR}/third_party/cef")
+endif()
+
+foreach(header include/internal/cef_types.h include/views/cef_window_delegate.h include/views/cef_window.h)
+  if(NOT EXISTS "${CEF_ROOT}/${header}")
+    message(FATAL_ERROR "Invalid CEF binary distribution: missing ${CEF_ROOT}/${header}")
+  endif()
+endforeach()
+file(READ "${CEF_ROOT}/include/internal/cef_types.h" JUSTCEF_CEF_TYPES)
+file(READ "${CEF_ROOT}/include/views/cef_window_delegate.h" JUSTCEF_CEF_WINDOW_DELEGATE)
+file(READ "${CEF_ROOT}/include/views/cef_window.h" JUSTCEF_CEF_WINDOW)
+string(FIND "${JUSTCEF_CEF_TYPES}" "windowed_transparency_enabled" JUSTCEF_HAS_TRANSPARENT_BROWSER)
+string(FIND "${JUSTCEF_CEF_WINDOW_DELEGATE}" "IsTranslucent(" JUSTCEF_HAS_TRANSLUCENT_WINDOW)
+string(FIND "${JUSTCEF_CEF_WINDOW}" "SetMouseInputPassthrough(" JUSTCEF_HAS_INPUT_PASSTHROUGH)
+if(JUSTCEF_HAS_TRANSPARENT_BROWSER EQUAL -1 OR JUSTCEF_HAS_TRANSLUCENT_WINDOW EQUAL -1 OR JUSTCEF_HAS_INPUT_PASSTHROUGH EQUAL -1)
+  message(FATAL_ERROR
+    "This checkout requires CEF ${CEF_VERSION} rebuilt with the patches in cef/patches/cef, including "
+    "0006-native-transparency.patch and 0008-input-passthrough.patch. "
+    "Set JUSTCEF_CEF_ROOT to the extracted patched binary distribution, or publish one for this version.")
+endif()
 
 # Add the CEF binary distribution's cmake/ directory to the module path.
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CEF_ROOT}/cmake")

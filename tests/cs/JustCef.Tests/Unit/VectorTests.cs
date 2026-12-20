@@ -72,11 +72,18 @@ public class VectorTests
         Func<JustCefWindow, string, string?, Task<string?>>? bridgeRpcHandler = null,
         Func<JustCefView, Task>? viewCreatedHandler = null)
     {
-        var create = peer.Process.CreateWindowAsync("", 0, 0,
-            proxyRequests: requestProxy != null, requestProxy: requestProxy,
-            modifyRequests: requestModifier != null, requestModifier: requestModifier, modifyRequestBody: requestModifier != null,
-            bridgeEnabled: bridgeRpcHandler != null, bridgeRpcHandler: bridgeRpcHandler,
-            viewsEnabled: viewCreatedHandler != null, viewCreatedHandler: viewCreatedHandler);
+        var create = peer.Process.CreateWindowAsync(new WindowCreateOptions
+        {
+            ProxyRequests = requestProxy != null,
+            RequestProxy = requestProxy,
+            ModifyRequests = requestModifier != null,
+            RequestModifier = requestModifier,
+            ModifyRequestBody = requestModifier != null,
+            BridgeEnabled = bridgeRpcHandler != null,
+            BridgeRpcHandler = bridgeRpcHandler,
+            ViewsEnabled = viewCreatedHandler != null,
+            ViewCreatedHandler = viewCreatedHandler,
+        });
         var request = peer.Take(PacketType.Request, Timeout);
         peer.Send(request.RequestId, PacketType.Response, request.Opcode, Wire.Ok(w => w.Write(identifier)));
         return await create.WaitAsync(Timeout);
@@ -137,7 +144,7 @@ public class VectorTests
         {
             using var peer = new PipePeer();
             using var cts = new CancellationTokenSource();
-            _ = peer.Process.CreateWindowAsync("", 0, 0, cancellationToken: cts.Token);
+            _ = peer.Process.CreateWindowAsync(new WindowCreateOptions(), cts.Token);
             peer.Take(PacketType.Request, Timeout);
             cts.Cancel();
             return WithRequestId(Raw(peer.Take(PacketType.Cancel, Timeout)), Id);
@@ -148,15 +155,38 @@ public class VectorTests
         ["set_title_null"] = () => Call(p => p.WindowSetTitleAsync(1, null!)),
         ["set_title_empty"] = () => Call(p => p.WindowSetTitleAsync(1, "")),
         ["set_title_utf8"] = () => Call(p => p.WindowSetTitleAsync(1, "Grüße 日本 \U00010348")),
-        ["window_create"] = () => Call(p => p.CreateWindowAsync("https://example.com/", 320, 240, 1024, 768,
-            fullscreen: false, contextMenuEnable: false, shown: true, developerToolsEnabled: true, resizable: true, frameless: false,
-            centered: true, proxyRequests: true, logConsole: false, requestProxy: (_, _) => Task.FromResult<IPCResponse?>(null),
-            modifyRequests: false, modifyRequestBody: false, title: "JustCef", iconPath: null, appId: "com.futo.justcef",
-            bridgeEnabled: true, viewsEnabled: true, modifyTimeout: TimeSpan.FromSeconds(5), modifyTimeoutPolicy: ModifyTimeoutPolicy.Cancel,
-            proxyOpenTimeout: TimeSpan.FromSeconds(30))),
+        ["window_create"] = () => Call(p => p.CreateWindowAsync(new WindowCreateOptions
+        {
+            Url = "https://example.com/",
+            MinimumWidth = 320,
+            MinimumHeight = 240,
+            PreferredWidth = 1024,
+            PreferredHeight = 768,
+            Fullscreen = false,
+            ContextMenuEnable = false,
+            Shown = true,
+            DeveloperToolsEnabled = true,
+            Resizable = true,
+            Frameless = false,
+            Centered = true,
+            ProxyRequests = true,
+            LogConsole = false,
+            RequestProxy = (_, _) => Task.FromResult<IPCResponse?>(null),
+            ModifyRequests = false,
+            ModifyRequestBody = false,
+            Title = "JustCef",
+            IconPath = null,
+            AppId = "com.futo.justcef",
+            BridgeEnabled = true,
+            ViewsEnabled = true,
+            ModifyTimeout = TimeSpan.FromSeconds(5),
+            ModifyTimeoutPolicy = ModifyTimeoutPolicy.Cancel,
+            ProxyOpenTimeout = TimeSpan.FromSeconds(30),
+        })),
         ["load_url"] = () => Call(p => p.WindowLoadUrlAsync(1, "https://example.com/next")),
         ["window_get_size"] = () => Call(p => p.WindowGetSizeAsync(1)),
         ["window_set_position"] = () => Call(p => p.WindowSetPositionAsync(1, -100, 200)),
+        ["window_set_click_through"] = () => Call(p => p.WindowSetClickThroughAsync(1, ClickThroughMode.Content)),
         ["window_set_zoom"] = () => Call(p => p.WindowSetZoomAsync(1, -1.5)),
         ["window_close"] = () => Call(p => p.WindowCloseAsync(1, true)),
         ["set_modify_requests"] = () => Call(p => p.WindowSetModifyRequestsAsync(1, true, true)),
@@ -261,7 +291,7 @@ public class VectorTests
         peer.SendRaw(Bytes("ready"));
         await p.WaitForReadyAsync().WaitAsync(Timeout);
 
-        var create = p.CreateWindowAsync("", 0, 0);
+        var create = p.CreateWindowAsync(new WindowCreateOptions());
         var createRequest = peer.Take(PacketType.Request, Timeout);
         peer.SendRaw(WithRequestId(Bytes("window_create_ok"), createRequest.RequestId));
         Assert.Equal(1, (await create.WaitAsync(Timeout)).Identifier);

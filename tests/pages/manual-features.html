@@ -127,8 +127,8 @@
     $('copies').textContent = result.ok ? 'PASS — both files arrived with the correct contents.' : `Found ${result.count}/2 correct files. Arm and drag the tile into the target folder.`;
     log($('copies').textContent);
   });
-  $('disable').onclick = () => handle(async () => { await call('drag_off'); $('windowStatus').textContent = 'Dragging disabled. The title bar should no longer move the window.'; });
-  $('restore').onclick = () => handle(async () => { await call('drag_css'); $('windowStatus').textContent = 'CSS title-bar dragging restored.'; });
+  $('disable').onclick = () => handle(async () => { document.querySelector('header').style.webkitAppRegion = 'no-drag'; $('windowStatus').textContent = 'Dragging disabled. The title bar should no longer move the window.'; });
+  $('restore').onclick = () => handle(async () => { document.querySelector('header').style.webkitAppRegion = 'drag'; $('windowStatus').textContent = 'CSS title-bar dragging restored.'; });
   $('taller').onclick = () => { const h = document.querySelector('header'); h.style.height = h.style.height === '76px' ? '50px' : '76px'; log('Title-bar height changed. Try dragging near its bottom edge.'); };
   $('other').onclick = () => handle(() => call('other_style'));
   for (const b of document.querySelectorAll('[data-command]')) b.onclick = () => handle(() => call(b.dataset.command));

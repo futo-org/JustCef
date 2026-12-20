@@ -20,6 +20,8 @@ IPCWindowCreate MakeViewPopupSettings(const IPCWindowCreate& settings)
     popupSettings.shown = true;
     popupSettings.centered = true;
     popupSettings.frameless = false;
+    popupSettings.transparent = false;
+    popupSettings.captionButtonsEnabled = false;
     popupSettings.resizable = true;
     popupSettings.minimumWidth = 0;
     popupSettings.minimumHeight = 0;

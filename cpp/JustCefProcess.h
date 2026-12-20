@@ -70,6 +70,8 @@ struct WindowCreateOptions
     std::chrono::milliseconds modify_timeout = std::chrono::milliseconds(0);
     ModifyTimeoutPolicy modify_timeout_policy = ModifyTimeoutPolicy::Continue;
     std::chrono::milliseconds proxy_open_timeout = std::chrono::milliseconds(0);
+    bool transparent = false;
+    bool caption_buttons_enabled = false;
 };
 
 class JustCefProcess
@@ -103,15 +105,6 @@ public:
     asio::awaitable<void> PrintAsync(std::string message);
 
     asio::awaitable<std::shared_ptr<JustCefWindow>> CreateWindowAsync(const WindowCreateOptions& options);
-    asio::awaitable<std::shared_ptr<JustCefWindow>> CreateWindowAsync(std::string url, int minimum_width, int minimum_height, int preferred_width = 0, int preferred_height = 0,
-                                                                      bool fullscreen = false, bool context_menu_enable = false, bool shown = true,
-                                                                      bool developer_tools_enabled = false, bool resizable = true, bool frameless = false, bool centered = true,
-                                                                      bool proxy_requests = false, bool log_console = false, RequestProxy request_proxy = {},
-                                                                      bool modify_requests = false, RequestModifier request_modifier = {}, bool modify_request_body = false,
-                                                                      std::optional<std::string> title = std::nullopt, std::optional<std::string> icon_path = std::nullopt,
-                                                                      std::optional<std::string> app_id = std::nullopt, bool bridge_enabled = false,
-                                                                      BridgeRpcHandler bridge_rpc_handler = {}, bool views_enabled = false,
-                                                                      ViewCreatedHandler view_created_handler = {});
 
     asio::awaitable<void> NotifyExitAsync();
 

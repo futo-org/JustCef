@@ -27,7 +27,7 @@ public class SmokeTests
     public Task CreateWindowAndCallOperations() => TestUtil.RunScenario(async () =>
     {
         await using var harness = await FakeNativeHarness.StartAsync();
-        var window = await harness.Process.CreateWindowAsync("https://app/", 0, 0);
+        var window = await harness.Process.CreateWindowAsync(new WindowCreateOptions { Url = "https://app/" });
         Assert.Equal(1, window.Identifier);
         Assert.Same(window, harness.Process.GetWindow(1));
 

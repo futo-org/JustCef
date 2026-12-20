@@ -1,0 +1,82 @@
+diff --git a/patch/patch.cfg b/patch/patch.cfg
+index 4a17748..a0326fd 100644
+--- a/patch/patch.cfg
++++ b/patch/patch.cfg
+@@ -870,6 +870,10 @@ patches = [
+     'name': 'angle_commit_config',
+     'path': 'third_party/angle'
+   },
++  {
++    'name': 'justcef_h264_sei_recovery',
++    'path': 'third_party/ffmpeg'
++  },
+   {
+     # Source dxcompiler.dll from Redist/D3D rather than the versioned bin/ path.
+     # Recent Windows 11 SDK installs (10.0.26100.7xxx+) ship it only under
+diff --git a/patch/patches/justcef_h264_sei_recovery.patch b/patch/patches/justcef_h264_sei_recovery.patch
+new file mode 100644
+index 0000000..2bb49ed
+--- /dev/null
++++ b/patch/patches/justcef_h264_sei_recovery.patch
+@@ -0,0 +1,61 @@
++diff --git libavcodec/h264_refs.c libavcodec/h264_refs.c
++index b743858..7888999 100644
++--- libavcodec/h264_refs.c
+++++ libavcodec/h264_refs.c
++@@ -641,4 +641,12 @@ int ff_h264_execute_ref_pic_marking(H264Context *h)
++
++             if (!pic) {
+++                if (mmco[i].opcode == MMCO_SHORT2UNUSED && h->sei_start_frame >= 0 &&
+++                    h->picture_structure == PICT_FRAME) {
+++                    int bits = h->ps.sps->log2_max_frame_num;
+++                    int age = av_zero_extend(h->poc.frame_num - frame_num, bits);
+++                    if (age > av_zero_extend(h->poc.frame_num - h->sei_start_frame, bits) &&
+++                        age <= h->ps.sps->ref_frame_count)
+++                        continue;
+++                }
++                 if (mmco[i].opcode != MMCO_SHORT2LONG ||
++                     !h->long_ref[mmco[i].long_arg]    ||
++@@ -725,4 +733,5 @@ int ff_h264_execute_ref_pic_marking(H264Context *h)
++                 remove_long(h, j, 0);
++             h->poc.frame_num = h->cur_pic_ptr->frame_num = 0;
+++            h->sei_start_frame = -1;
++             h->mmco_reset = 1;
++             h->cur_pic_ptr->mmco_reset = 1;
++diff --git libavcodec/h264_slice.c libavcodec/h264_slice.c
++index 83b8a41..cbbf820 100644
++--- libavcodec/h264_slice.c
+++++ libavcodec/h264_slice.c
++@@ -445,4 +445,5 @@ int ff_h264_update_thread_context(AVCodecContext *dst,
++
++     h->frame_recovered       = h1->frame_recovered;
+++    h->sei_start_frame       = h1->sei_start_frame;
++
++     ret = ff_h2645_sei_ctx_replace(&h->sei.common, &h1->sei.common);
++@@ -1437,4 +1438,17 @@ static int h264_field_start(H264Context *h, const H264SliceContext *sl,
++     h->picture_structure = sl->picture_structure;
++
+++    if (h->poc.prev_frame_num < 0) {
+++        h->sei_start_frame = -1;
+++        if (nal->type == H264_NAL_SLICE && nal->ref_idc &&
+++            sl->picture_structure == PICT_FRAME && sl->slice_type_nos == AV_PICTURE_TYPE_I &&
+++            h->sei.recovery_point.recovery_frame_cnt == 0)
+++            h->sei_start_frame = sl->frame_num;
+++    } else if (h->sei_start_frame >= 0 &&
+++               (nal->type == H264_NAL_IDR_SLICE ||
+++                av_zero_extend(sl->frame_num - h->sei_start_frame,
+++                               sps->log2_max_frame_num) >= sps->ref_frame_count)) {
+++        h->sei_start_frame = -1;
+++    }
+++
++     h->poc.frame_num        = sl->frame_num;
++     h->poc.poc_lsb          = sl->poc_lsb;
++diff --git libavcodec/h264dec.h libavcodec/h264dec.h
++index 74fd09d..2903b7e 100644
++--- libavcodec/h264dec.h
+++++ libavcodec/h264dec.h
++@@ -515,4 +515,5 @@ typedef struct H264Context {
++      */
++     int recovery_frame;
+++    int sei_start_frame;
++
++ /**

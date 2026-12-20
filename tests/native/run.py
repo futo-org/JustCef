@@ -273,7 +273,7 @@ def test_runtime_info():
     ctl = Ctl()
     ctl.wait_note("Ready")
     status, payload = ctl.result(ctl.call(C["GetRuntimeInfo"], b""))
-    check(status == OK and len(payload) == 2, "runtime information response")
+    check(status == OK and len(payload) == 3, "runtime information response")
     check(payload[0] == (3 if sys.platform.startswith("linux") else 2), "native operating system")
     check(payload[1] in (0, 1, 2), "known Linux backend")
     if payload[0] != 3:
@@ -281,6 +281,9 @@ def test_runtime_info():
     expected = os.environ.get("JUSTCEF_TEST_EXPECT_LINUX_BACKEND")
     if expected:
         check(payload[1] == {"unknown": 0, "x11": 1, "wayland": 2}[expected], "active Linux backend")
+    check(payload[2] in (0, 1), "transparency support flag")
+    if payload[0] != 3 or payload[1] == 2:
+        check(payload[2] == 1, "transparency supported without X11")
     check(ctl.result(ctl.call(C["GetRuntimeInfo"], b"\0"))[0] == 8, "runtime info rejects request payload")
     shutdown(ctl)
 
@@ -410,26 +413,6 @@ def test_concurrent_startup():
             ctl.close()
 
 
-def test_caption_button_regions():
-    ctl = Ctl()
-    ctl.wait_note("Ready")
-    wid = ctl.create("about:blank", frameless=True)
-    valid = W().i32(wid).u32(1).i32(700).i32(4).i32(46).i32(36).u8(2).b
-    check(ctl.result(ctl.call(C["SetCaptionButtonRegions"], valid))[0] == 5, "caption targets are Windows-only")
-    malformed = [W().i32(wid).u32(4).b, valid[:-1], valid + b"\0"]
-    for role in (0, 4, 255):
-        malformed.append(W().i32(wid).u32(1).i32(0).i32(4).i32(46).i32(36).u8(role).b)
-    for x, y, w, h in [(0, 0, 0, 10), (0, 0, 10, -1), (2147483647, 0, 1, 10), (0, 2147483647, 10, 1)]:
-        malformed.append(W().i32(wid).u32(1).i32(x).i32(y).i32(w).i32(h).u8(2).b)
-    for second_role, second_x in [(2, 100), (3, 0)]:
-        body = W().i32(wid).u32(2).i32(0).i32(4).i32(46).i32(36).u8(2)
-        malformed.append(body.i32(second_x).i32(4).i32(46).i32(36).u8(second_role).b)
-    for body in malformed:
-        check(ctl.result(ctl.call(C["SetCaptionButtonRegions"], body))[0] == 8, "invalid caption target packet rejected")
-    check(ctl.result(ctl.call(C["SetCaptionButtonRegions"], W().i32(2147483647).u32(0).b))[0] == 3, "missing browser")
-    shutdown(ctl)
-
-
 def test_frameless_drag_regions():
     server = PageServer(PAGES)
     try:
@@ -437,23 +420,65 @@ def test_frameless_drag_regions():
             ctl = Ctl(style)
             ctl.wait_note("Ready")
             ctl.handlers[R["ViewCreated"]] = lambda r: (OK, W().b1(True).b)
-            wid = ctl.create(server.origin + "/frameless.html", frameless=True, bridge=False, views=True)
+            ordinary = ctl.create(server.origin + "/frameless.html", frameless=True, bridge=False)
+            ctl.wait_note("LoadingState", lambda r: r.i32() == ordinary and not r.b1())
+            wait_drag_regions(ctl, ordinary, lambda rs: any(r[4] for r in rs))
+            check(devtools_eval(ctl, ordinary, """new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() =>
+                resolve(!('bridge' in window) && !('justcef' in window) && !customElements.get('justcef-view')))))"""), "ordinary page has no JustCef globals")
+            check(all(r[4] for r in drag_regions(ctl, ordinary)), "caption attributes are inert without opt-in")
+            x, y = devtools_eval(ctl, ordinary, """(() => {
+                const button = document.querySelector('[data-justcef-caption="close"]');
+                button.onclick = () => window.clicked = true;
+                const r = button.getBoundingClientRect();
+                return [r.left + r.width / 2, r.top + r.height / 2];
+            })()""")
+            for kind in ('mousePressed', 'mouseReleased'):
+                cdp(ctl, ordinary, 'Input.dispatchMouseEvent', dict(type=kind, x=x, y=y, button='left', clickCount=1))
+            check(devtools_eval(ctl, ordinary, 'window.clicked === true'), "ordinary caption markup only invokes page code")
+            wid = ctl.create(server.origin + "/frameless.html", frameless=True, captions=True, bridge=False, views=True)
             ctl.wait_note("LoadingState", lambda r: r.i32() == wid and not r.b1())
-            regions = wait_drag_regions(ctl, wid, lambda rs: any(r[4] for r in rs) and any(not r[4] for r in rs))
+            regions = wait_drag_regions(ctl, wid, lambda rs: any(r[4] for r in rs) and sum(not r[4] for r in rs) == 3)
             check(any(r[3] == 48 and r[4] for r in regions), "CSS title bar geometry")
 
+            for change, restore in (("hidden = true", "hidden = false"), ("disabled = true", "disabled = false"),
+                                    ("inert = true", "inert = false"),
+                                    ("style.opacity = '0'", "style.opacity = '1'")):
+                devtools_eval(ctl, wid, "document.querySelector('button')." + change)
+                wait_drag_regions(ctl, wid, lambda rs: sum(not r[4] for r in rs) == 2)
+                devtools_eval(ctl, wid, "document.querySelector('button')." + restore)
+                wait_drag_regions(ctl, wid, lambda rs: sum(not r[4] for r in rs) == 3)
+            devtools_eval(ctl, wid, "window.savedButton = document.querySelector('button'); savedButton.remove(); true")
+            wait_drag_regions(ctl, wid, lambda rs: sum(not r[4] for r in rs) == 2)
+            devtools_eval(ctl, wid, "document.querySelector('button').before(savedButton); true")
+            wait_drag_regions(ctl, wid, lambda rs: sum(not r[4] for r in rs) == 3)
+            devtools_eval(ctl, wid, """
+                const overlay = document.createElement('div');
+                overlay.style.cssText = 'position:fixed;inset:0;z-index:10';
+                document.body.append(overlay);
+                savedButton.style.width = '56px';
+            """)
+            wait_drag_regions(ctl, wid, lambda rs: any(r[2] == 56 and not r[4] for r in rs))
+            devtools_eval(ctl, wid, "overlay.remove(); savedButton.style.width = ''")
+            wait_drag_regions(ctl, wid, lambda rs: sum(r[2] == 48 and not r[4] for r in rs) == 3)
+            left = min(r[0] for r in regions if not r[4])
+            devtools_eval(ctl, wid, """
+                const spacer = document.createElement('span');
+                spacer.style.width = '40px';
+                document.querySelector('header').append(spacer);
+                true
+            """)
+            wait_drag_regions(ctl, wid, lambda rs: any(r[0] == left - 40 and not r[4] for r in rs))
+            devtools_eval(ctl, wid, "spacer.remove(); true")
+            wait_drag_regions(ctl, wid, lambda rs: any(r[0] == left and not r[4] for r in rs))
+            devtools_eval(ctl, wid, """document.querySelector('button').style.transform = 'translateX(-20px)'""")
+            wait_drag_regions(ctl, wid, lambda rs: any(r[0] == left - 20 and not r[4] for r in rs))
             devtools_eval(ctl, wid, "document.querySelector('header').style.height = '64px'")
             wait_drag_regions(ctl, wid, lambda rs: any(r[3] == 64 and r[4] for r in rs))
             st, _ = ctl.result(ctl.call(9, W().i32(wid).f64(1).b))
             check(st == OK, "set zoom")
-            wait_drag_regions(ctl, wid, lambda rs: any(r[3] > 64 and r[4] for r in rs))
+            wait_drag_regions(ctl, wid, lambda rs: any(r[3] > 64 and r[4] for r in rs) and any(r[3] == 48 and not r[4] for r in rs))
             ctl.result(ctl.call(9, W().i32(wid).f64(0).b))
             wait_drag_regions(ctl, wid, lambda rs: any(r[3] == 64 and r[4] for r in rs))
-
-            override = W().i32(wid).b1(True).u32(2).i32(0).i32(0).i32(800).i32(40).b1(True).i32(700).i32(0).i32(100).i32(40).b1(False)
-            check(ctl.result(ctl.call(C["SetDraggableRegions"], override.b))[0] == OK, "set override")
-            expected = [(0, 0, 800, 40, True), (700, 0, 100, 40, False)]
-            check(drag_regions(ctl, wid) == expected, "host rectangles and exclusions")
 
             if os.environ.get("JUSTCEF_TEST_WINDOW_MANAGER") == "1":
                 previous = window_state(ctl, wid)["transitions"]
@@ -463,27 +488,10 @@ def test_frameless_drag_regions():
                 previous = window_state(ctl, wid)["transitions"]
                 check(ctl.result(ctl.call(31, W().i32(wid).b1(False).b))[0] == OK, "exit fullscreen")
                 wait_fullscreen(ctl, wid, False, previous)
-                wait_drag_regions(ctl, wid, lambda rs: rs == expected)
+                wait_drag_regions(ctl, wid, lambda rs: any(r[3] == 64 and r[4] for r in rs))
 
-            malformed = [W().i32(wid).u8(2).b, W().i32(wid).b1(False).u8(0).b,
-                         W().i32(wid).b1(True).u32(4097).b,
-                         W().i32(wid).b1(True).u32(1).i32(0).i32(0).i32(0).i32(40).b1(True).b,
-                         W().i32(wid).b1(True).u32(1).i32(2147483647).i32(0).i32(1).i32(40).b1(True).b,
-                         W().i32(wid).b1(True).u32(1).i32(0).i32(0).i32(1).i32(40).u8(2).b]
-            for body in malformed:
-                check(ctl.result(ctl.call(C["SetDraggableRegions"], body))[0] == 8, "reject malformed regions")
-                check(drag_regions(ctl, wid) == expected, "invalid packet cannot mutate regions")
-
-            ctl.result(ctl.call(C["SetDraggableRegions"], W().i32(wid).b1(True).u32(0).b))
-            check(not drag_regions(ctl, wid), "empty override disables dragging")
-            ctl.result(ctl.call(C["SetDraggableRegions"], W().i32(wid).b1(False).b))
-            wait_drag_regions(ctl, wid, lambda rs: any(r[3] == 64 and r[4] for r in rs) and any(not r[4] for r in rs))
-
-            ctl.result(ctl.call(C["SetDraggableRegions"], override.b))
             ctl.result(ctl.call(C["LoadUrl"], W().i32(wid).s(server.origin + "/view.html").b))
             ctl.wait_note("LoadingState", lambda r: r.i32() == wid and not r.b1())
-            check(drag_regions(ctl, wid) == expected, "override survives navigation")
-            ctl.result(ctl.call(C["SetDraggableRegions"], W().i32(wid).b1(False).b))
             check(not drag_regions(ctl, wid), "navigation clears stale CSS drag regions")
 
             child = devtools_eval(ctl, wid, """new Promise((resolve, reject) => {
@@ -495,11 +503,26 @@ def test_frameless_drag_regions():
                 document.body.append(view);
             })""")
             check(not drag_regions(ctl, child) and not drag_regions(ctl, wid), "embedded CSS cannot replace the host drag regions")
-            check(ctl.result(ctl.call(C["SetDraggableRegions"], W().i32(child).b1(False).b))[0] == 5, "embedded overrides unsupported")
+            for mode in range(3):
+                check(ctl.result(ctl.call(C["SetClickThrough"], W().i32(child).u8(mode).b))[0] == 5, "embedded click-through cannot affect host")
             check(ctl.result(ctl.call(C["SetNextDragFiles"], W().i32(child).u32(0).b))[0] == OK, "embedded file drag override")
 
-            framed = ctl.create("about:blank", bridge=False)
-            check(ctl.result(ctl.call(C["SetDraggableRegions"], W().i32(framed).b1(False).b))[0] == 5, "framed windows unsupported")
+            framed = ctl.create(server.origin + "/frameless.html", bridge=False)
+            ctl.wait_note("LoadingState", lambda r: r.i32() == framed and not r.b1())
+            check(not drag_regions(ctl, framed), "framed windows ignore caption controls")
+
+            devtools_eval(ctl, wid, """document.body.innerHTML =
+                '<button data-justcef-caption="close"><span>Close</span></button>'; true""")
+            wait_drag_regions(ctl, wid, lambda rs: len(rs) == 1 and not rs[0][4])
+            devtools_eval(ctl, wid, "document.querySelector('button').click(); true")
+            x, y = devtools_eval(ctl, wid, """(() => {
+                const r = document.querySelector('span').getBoundingClientRect();
+                return [r.left + r.width / 2, r.top + r.height / 2];
+            })()""")
+            cdp(ctl, wid, 'Input.dispatchMouseEvent', dict(type='mousePressed', x=x, y=y, button='left', clickCount=1))
+            release = dict(type='mouseReleased', x=x, y=y, button='left', clickCount=1)
+            ctl.call(C['ExecuteDevTools'], W().i32(wid).s('Input.dispatchMouseEvent').b1(True).by(json.dumps(release).encode()).b)
+            ctl.wait_note("WindowClosed", lambda r: r.i32() == wid)
             shutdown(ctl)
     finally:
         server.close()
@@ -817,6 +840,9 @@ def test_download_lifecycle():
             deadline = time.time() + 20
             while not any(item.get('complete') for item in updated) and time.time() < deadline: time.sleep(.05)
             check(any(item.get('complete') for item in updated), 'download completion event: %r' % updated)
+            complete = next(item for item in updated if item.get('complete'))
+            for field in ('receivedBytes', 'totalBytes'):
+                check(type(complete[field]) is int and complete[field] == len(body), 'integer byte count for ' + field)
             with open(path, 'rb') as file: check(file.read() == body, 'download contents')
             os.remove(path)
             updated.clear()
@@ -1202,6 +1228,8 @@ def test_composed_capture_alignment_and_nested_content():
                 return proxy_response(200, {'Content-Type':'text/html'}, body)
             ctl.handlers[R['Proxy']] = serve
             ctl.handlers[R['ViewCreated']] = lambda r: (views.append((r.i32(), r.i32(), r.s())), (OK, W().b1(True).b))[1]
+            loaded = {}
+            ctl.note_handlers[17] = lambda r: loaded.__setitem__(r.i32(), not r.b1())
             host = ctl.create('app://host/index', views=True, bridge=False)
             deadline = time.time()+10
             while len(views)<4 and time.time()<deadline: time.sleep(.05)
@@ -1209,6 +1237,7 @@ def test_composed_capture_alignment_and_nested_content():
             for _, view, url in views:
                 if url.endswith(('/nested', '/deepest')):
                     continue
+                wait_until(lambda: loaded.get(view), "embedded view loaded before DOM inspection")
                 deadline = time.time()+10
                 ready = False
                 while not ready and time.time()<deadline:
@@ -1338,7 +1367,7 @@ def test_download_controls_and_pending_navigation():
             wait_until(lambda:any(item.get('receivedBytes',0)>0 for _,item in updates),'second download starts')
             browser_command(ctl,wid,'downloadControl',{'id':decisions[0][2]['id'],'action':'cancel'})
             wait_until(lambda:any(item.get('canceled') for _,item in updates),'explicit cancellation update')
-            check(not os.path.exists(path),'canceled download has no completed destination')
+            wait_until(lambda: not os.path.exists(path), "canceled download has no completed destination")
         shutdown(ctl)
     finally:
         release.set(); ctl.close(); server.shutdown(); server.server_close()
@@ -1705,7 +1734,7 @@ RECENT_FEATURE_TESTS = [test_surface_focus_switches_host_and_multiple_guests, te
 
 
 TESTS = RECENT_FEATURE_TESTS + [test_composed_capture_alignment_and_nested_content, test_hidden_view_full_page_capture_preserves_state, test_capture_preserves_view_input, test_macos_print_preview_remains_responsive, test_live_popup_with_restrictive_csp, test_http_popups_inherit_proxy_routing, test_permission_navigation_is_frame_scoped, test_permission_records_survive_restart, test_certificate_decisions, test_view_popup_routing_and_policy, test_download_lifecycle, test_capture_pdf_and_permission_records, test_custom_schemes_and_view_boundary, test_view_media_permission_decisions, test_protocol_vectors, test_ordering_and_basics, test_bridge_calls_that_call_native, test_large_bridge_payloads, test_async_modify, test_streams_and_cancel,
-         test_backpressure_and_threads, test_shutdown_with_pending_work, test_runtime_info, test_file_paths, test_native_file_drag, test_concurrent_startup, test_frameless_drag_regions, test_caption_button_regions, test_views_handshake, test_views_rounded_clipping, test_views_lifecycle]
+         test_backpressure_and_threads, test_shutdown_with_pending_work, test_runtime_info, test_file_paths, test_native_file_drag, test_concurrent_startup, test_frameless_drag_regions, test_views_handshake, test_views_rounded_clipping, test_views_lifecycle]
 
 if __name__ == "__main__":
     if not NATIVE or not os.path.exists(NATIVE):

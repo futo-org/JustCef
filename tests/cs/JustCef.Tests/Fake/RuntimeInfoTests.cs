@@ -23,11 +23,12 @@ public class RuntimeInfoTests
     public Task ReportsNativeOsAndBackendWithoutCreatingAWindow() => TestUtil.RunScenario(async () =>
     {
         await using var harness = await FakeNativeHarness.StartAsync();
-        foreach (var (os, backend) in new[] { (0, 0), (1, 0), (2, 0), (3, 0), (3, 1), (3, 2) })
+        foreach (var (os, backend, transparency) in new[] { (0, 0, 0), (1, 0, 1), (2, 0, 1), (3, 0, 0), (3, 1, 0), (3, 1, 1), (3, 2, 1) })
         {
-            await harness.ConfigureAsync("GetRuntimeInfo", "ok", command => command["runtimeInfo"] = new JsonArray(os, backend));
+            await harness.ConfigureAsync("GetRuntimeInfo", "ok", command => command["runtimeInfo"] = new JsonArray(os, backend, transparency));
             var info = await harness.Process.GetRuntimeInfoAsync();
             Assert.Equal((RuntimeOperatingSystem)os, info.OperatingSystem);
+            Assert.Equal(transparency == 1, info.TransparencySupported);
             Assert.Equal(os == 3 ? (LinuxWindowingBackend?)backend : null, info.LinuxWindowingBackend);
         }
         Assert.Empty(harness.Process.Windows);
@@ -38,8 +39,8 @@ public class RuntimeInfoTests
     public Task RejectsMalformedResponses() => TestUtil.RunScenario(async () =>
     {
         await using var harness = await FakeNativeHarness.StartAsync();
-        foreach (var payload in new[] { new byte[] { }, new byte[] { 3 }, new byte[] { 3, 2, 0 },
-            new byte[] { 4, 0 }, new byte[] { 3, 3 }, new byte[] { 1, 2 } })
+        foreach (var payload in new[] { new byte[] { }, new byte[] { 3 }, new byte[] { 3, 2 }, new byte[] { 3, 2, 1, 0 },
+            new byte[] { 4, 0, 1 }, new byte[] { 3, 3, 1 }, new byte[] { 1, 2, 1 }, new byte[] { 3, 2, 2 } })
         {
             await harness.ConfigureAsync("GetRuntimeInfo", "ok", command =>
                 command["runtimeInfo"] = new JsonArray(payload.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray()));

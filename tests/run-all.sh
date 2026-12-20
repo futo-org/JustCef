@@ -178,8 +178,17 @@ if [[ -n $native ]]; then
         display=(xvfb-run -a)
     fi
     run "native scenarios" env JUSTCEF_NATIVE="$native" ${display[@]+"${display[@]}"} python3 "$root/tests/native/run.py"
+    output=$(JUSTCEF_NATIVE="$native" python3 "$root/tests/native/transparency_visual.py" 2>&1)
+    status=$?
+    echo "$output"
+    if (( status == 3 )); then
+        skip "transparency visual" "$(grep -m1 '^SKIP: ' <<< "$output" | cut -c7-)"
+    else
+        record "transparency visual" $status
+    fi
 else
     skip "native scenarios" "$native_skip"
+    skip "transparency visual" "$native_skip"
 fi
 
 echo "=== summary"

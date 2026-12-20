@@ -297,4 +297,24 @@ void PlatformWindowRequestFocus(CefRefPtr<CefBrowser> browser)
 {
     SetFocus(browser->GetHost()->GetWindowHandle());
 }
+
+bool PlatformSupportsWindowTransparency()
+{
+    return true;
+}
+
+bool PlatformUsesInputRegionForClickThrough()
+{
+    return false;
+}
+
+bool PlatformGetCursorState(CefPoint& screen_dip, bool& button_down)
+{
+    POINT cursor;
+    if (!GetCursorPos(&cursor))
+        return false;
+    screen_dip = CefDisplay::ConvertScreenPointFromPixels(CefPoint(cursor.x, cursor.y));
+    button_down = ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON) | GetAsyncKeyState(VK_MBUTTON)) & 0x8000) != 0;
+    return true;
+}
 } // namespace shared

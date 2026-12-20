@@ -17,10 +17,10 @@ public sealed class BrowserState
     public int Width = 800;
     public int Height = 600;
     public double Zoom;
-    public bool Frameless;
+    public bool Transparent;
+    public bool CaptionButtonsEnabled;
+    public byte ClickThrough;
     public JsonArray DragFiles = new();
-    public JsonArray? DraggableRegions;
-    public JsonArray CaptionButtonRegions = new();
 }
 
 public sealed class Behavior
@@ -371,7 +371,7 @@ public sealed class Host
             case ControllerOp.GetRuntimeInfo:
             {
                 var data = _behaviors.TryGetValue((byte)ControllerOp.GetRuntimeInfo, out var configured)
-                    && configured.RuntimeInfo != null ? configured.RuntimeInfo : new byte[] { 3, 0 };
+                    && configured.RuntimeInfo != null ? configured.RuntimeInfo : new byte[] { 3, 0, 1 };
                 return Result.Ok(b => b.Raw(data), data.Length);
             }
             case ControllerOp.Print:
@@ -401,7 +401,6 @@ public sealed class Host
             {
                 var url = req.Text;
                 browser.Url = url;
-                browser.CaptionButtonRegions = new JsonArray();
                 browser.DragFiles = new JsonArray();
                 var result = Result.Ok();
                 result.FollowUp = () => SendLoadSequence(id, url);
@@ -436,20 +435,11 @@ public sealed class Host
             case ControllerOp.WindowSetTitle:
                 window.Title = req.Text;
                 return Result.Ok();
+            case ControllerOp.WindowSetClickThrough:
+                window.ClickThrough = req.Flags;
+                return Result.Ok();
             case ControllerOp.WindowSetNextDragFiles:
                 browser.DragFiles = new JsonArray(req.DragFiles.Select(p => (JsonNode?)JsonValue.Create(p)).ToArray());
-                return Result.Ok();
-            case ControllerOp.WindowSetCaptionButtonRegions:
-                if (browser.ParentId != 0 || !browser.Frameless)
-                    return Result.Fail(Status.Unsupported, "Caption regions require a frameless Views window.");
-                browser.CaptionButtonRegions = new JsonArray(req.CaptionButtonRegions
-                    .Select(r => (JsonNode)new JsonArray(r.X, r.Y, r.Width, r.Height, (int)r.Role)).ToArray());
-                return Result.Ok();
-            case ControllerOp.WindowSetDraggableRegions:
-                if (browser.ParentId != 0 || !browser.Frameless)
-                    return Result.Fail(Status.Unsupported, "Draggable regions require a frameless Views window.");
-                browser.DraggableRegions = req.DraggableRegions == null ? null : new JsonArray(
-                    req.DraggableRegions.Select(r => (JsonNode)new JsonArray(r.X, r.Y, r.Width, r.Height, r.Draggable)).ToArray());
                 return Result.Ok();
             case ControllerOp.WindowClose:
             {
@@ -489,10 +479,12 @@ public sealed class Host
 
     private Result CreateWindow(WindowCreateArgs args)
     {
+        if (args.Transparent && !args.Frameless)
+            return Result.Fail(Status.InvalidRequest, "Transparent windows must be frameless.");
         var id = _nextBrowserId++;
         while (_browsers.ContainsKey(id))
             id = _nextBrowserId++;
-        _browsers[id] = new BrowserState { Id = id, Url = args.Url, Title = args.Title, Frameless = args.Frameless };
+        _browsers[id] = new BrowserState { Id = id, Url = args.Url, Title = args.Title, Transparent = args.Transparent, CaptionButtonsEnabled = args.CaptionButtonsEnabled };
         var url = args.Url;
         var result = Result.Ok(b => b.I32(id), 4);
         result.NewBrowserId = id;
@@ -1313,9 +1305,10 @@ public sealed class Host
                 ["id"] = b.Id,
                 ["parentId"] = b.ParentId,
                 ["url"] = b.Url,
+                ["transparent"] = b.Transparent,
+                ["captionButtonsEnabled"] = b.CaptionButtonsEnabled,
+                ["clickThrough"] = b.ClickThrough,
                 ["dragFiles"] = b.DragFiles.DeepClone(),
-                ["draggableRegions"] = b.DraggableRegions?.DeepClone(),
-                ["captionButtonRegions"] = b.CaptionButtonRegions.DeepClone(),
                 ["closed"] = b.Closed
             });
         }

@@ -6,6 +6,63 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../../native/src/justcef_view_renderer.cc'), 'utf8');
 const bootstrap = source.match(/kViewBootstrapScript\[\] = R"JS\(([\s\S]*?)\)JS"/)[1];
 
+const clickSource = fs.readFileSync(path.join(__dirname, '../../native/src/click_through_renderer.cc'), 'utf8');
+const clickBootstrap = clickSource.match(/kClickThroughBootstrapScript\[\] = R"JS\(([\s\S]*?)\)JS"/)[1];
+
+test('content hit testing leaves page globals untouched and ignores the document background', () => {
+  let target = null;
+  class Document { elementFromPoint() { return target; } }
+  const document = Object.assign(new Document(), { documentElement: {}, body: {} });
+  for (const window of [{}, { justcef: Object.freeze({ app: true }) }]) {
+    const before = Object.getOwnPropertyDescriptors(window);
+    const api = vm.runInNewContext(clickBootstrap, { window, Document, document });
+    for (target of [null, document.documentElement, document.body])
+      assert.equal(api.hit(1, 2), false);
+    target = {};
+    assert.equal(api.hit(1, 2), true);
+    assert.deepEqual(Object.getOwnPropertyDescriptors(window), before);
+  }
+});
+
+test('content regions clip interactive children of a pointer-transparent container', () => {
+  const child = { children: [], getBoundingClientRect: () => ({ left: 10, top: 20, right: 90, bottom: 60, width: 80, height: 40 }) };
+  const container = { children: [child], getBoundingClientRect: () => ({ left: 0, top: 0, right: 70, bottom: 50 }) };
+  const document = { documentElement: { children: [container] } };
+  const style = { pointerEvents: 'none', overflowX: 'clip', overflowY: 'clip' };
+  const getComputedStyle = element => element === container
+    ? style
+    : { pointerEvents: 'auto', visibility: 'visible', overflowX: 'visible', overflowY: 'visible' };
+  const api = vm.runInNewContext(clickBootstrap, { Document: class {}, document, getComputedStyle });
+  assert.deepEqual([...api.region(100, 100)], [10, 20, 60, 30]);
+  style.overflowY = 'visible';
+  assert.deepEqual([...api.region(100, 100)], [10, 20, 60, 40]);
+  style.overflowX = 'visible';
+  style.overflowY = 'clip';
+  assert.deepEqual([...api.region(100, 100)], [10, 20, 80, 30]);
+});
+
+test('content regions skip covered and clipped descendants but follow visible overflow', () => {
+  const child = x => ({ children: [], getBoundingClientRect: () => ({ left: x, top: 5, right: x + 20, bottom: 15, width: 20, height: 10 }) });
+  let left = 0, overflow = 'auto', visits = 0;
+  const panel = {
+    children: [child(60)], shadowRoot: { children: [child(10)] },
+    getBoundingClientRect: () => ({ left, top: 0, right: left + 50, bottom: 50, width: 50, height: 50 })
+  };
+  const document = { documentElement: { children: [panel] } };
+  const getComputedStyle = element => {
+    if (element !== panel) ++visits;
+    return { pointerEvents: 'auto', visibility: 'visible', overflowX: overflow, overflowY: overflow };
+  };
+  const api = vm.runInNewContext(clickBootstrap, { Document: class {}, document, getComputedStyle });
+  assert.deepEqual([...api.region(100, 100)], [0, 0, 50, 50]);
+  left = 100;
+  assert.deepEqual([...api.region(100, 100)], []);
+  assert.equal(visits, 0);
+  overflow = 'visible';
+  assert.deepEqual([...api.region(100, 100)], [60, 5, 20, 10, 10, 5, 20, 10]);
+  assert.equal(visits, 2);
+});
+
 function harness() {
   const messages = [], classes = new Map(), timers = new Map(), listeners = new Map();
   let timer = 0;

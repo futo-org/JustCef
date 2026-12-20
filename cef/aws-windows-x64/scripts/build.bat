@@ -122,11 +122,13 @@ setlocal EnableExtensions EnableDelayedExpansion
 
 set "ARCH=%~1"
 set "ARCH_ARG="
+set "CEF_ENABLE_AMD64="
 set "CEF_ENABLE_ARM64="
 set "GN_DEFINES="
 
 if /I "!ARCH!"=="x64" (
   set "ARCH_ARG=--x64-build"
+  set "CEF_ENABLE_AMD64=1"
   set "GN_DEFINES=is_official_build=true proprietary_codecs=true ffmpeg_branding=Chrome is_debug=false enable_widevine=true enable_cdm_host_verification=true angle_enable_vulkan_validation_layers=false dawn_enable_vulkan_validation_layers=false"
 ) else if /I "!ARCH!"=="arm64" (
   set "ARCH_ARG=--arm64-build"
