@@ -37,7 +37,7 @@ bool PlatformSupportsWindowTransparency();
 bool PlatformGetCursorState(CefPoint& screen_dip, bool& button_down);
 bool PlatformUsesInputRegionForClickThrough();
 #if defined(OS_MAC)
-void PlatformPostDebugMouseUp(CefRefPtr<CefBrowser> browser, int x, int y);
+void PlatformCancelDebugDrag(CefRefPtr<CefBrowser> browser);
 #endif
 void PlatformPickFiles(int browser_identifier, bool multiple, const std::vector<std::pair<std::string /* name [Text Files (*.txt)] */, std::string /* *.txt */>>& filters,
                        std::function<void(std::vector<std::string>)> callback);

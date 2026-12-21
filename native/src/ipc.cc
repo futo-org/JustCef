@@ -2917,7 +2917,12 @@ void IPC::HandleDebug(ipc::Reply reply, PacketReader& reader)
         const auto kind = reader.read<uint8_t>();
         const auto x = reader.read<int32_t>();
         const auto y = reader.read<int32_t>();
-        if (!kind || *kind > 3 || !x || !y || reader.remainingSize() != 0)
+#if defined(OS_MAC)
+        constexpr uint8_t max_kind = 4;
+#else
+        constexpr uint8_t max_kind = 3;
+#endif
+        if (!kind || *kind > max_kind || !x || !y || reader.remainingSize() != 0)
         {
             reply.Fail(ipc::StatusCode::InvalidRequest, "Malformed mouse debug request.");
             return;
@@ -2942,11 +2947,11 @@ void IPC::HandleDebug(ipc::Reply reply, PacketReader& reader)
                 event.y = y;
                 event.modifiers = (kind == 1 || kind == 2) ? EVENTFLAG_LEFT_MOUSE_BUTTON : 0;
 #if defined(OS_MAC)
-                if (kind == 3)
-                    shared::PlatformPostDebugMouseUp(browser, x, y);
+                if (kind == 4)
+                    shared::PlatformCancelDebugDrag(browser);
 #endif
-                if (kind == 1 || kind == 3)
-                    host->SendMouseClickEvent(event, MBT_LEFT, kind == 3, 1);
+                if (kind == 1 || kind >= 3)
+                    host->SendMouseClickEvent(event, MBT_LEFT, kind != 1, 1);
                 else
                     host->SendMouseMoveEvent(event, false);
                 reply.Ok();

@@ -258,10 +258,10 @@ index ca8dbe9..5545fad 100644
      # https://github.com/chromiumembedded/cef/issues/1257
 diff --git a/patch/patches/justcef_native_transparency.patch b/patch/patches/justcef_native_transparency.patch
 new file mode 100644
-index 0000000..5db0bb5
+index 0000000..3e3ea14
 --- /dev/null
 +++ b/patch/patches/justcef_native_transparency.patch
-@@ -0,0 +1,546 @@
+@@ -0,0 +1,530 @@
 +diff --git chrome/browser/ui/views/occlusion_visibility_interactive_uitest.cc chrome/browser/ui/views/occlusion_visibility_interactive_uitest.cc
 +--- chrome/browser/ui/views/occlusion_visibility_interactive_uitest.cc
 ++++ chrome/browser/ui/views/occlusion_visibility_interactive_uitest.cc
@@ -506,23 +506,6 @@ index 0000000..5db0bb5
 + };
 +
 + WindowStyles CalculateWindowStylesFromInitParams(
-+@@ -80,7 +81,15 @@ WindowStyles CalculateWindowStylesFromInitParams(
-+       if (!widget_delegate->CanResize()) {
-+         styles.style &= static_cast<DWORD>(~(WS_THICKFRAME | WS_MAXIMIZEBOX));
-+       }
-+-      if (params.remove_standard_frame) {
-++      styles.translucent_window_snap =
-++          params.allow_translucent_window_snap && is_translucent &&
-++          params.remove_standard_frame && !params.child &&
-++          !native_widget_delegate->IsDialogBox() &&
-++          (styles.style & WS_THICKFRAME) &&
-++          (styles.ex_style & WS_EX_NOREDIRECTIONBITMAP);
-++      if (styles.translucent_window_snap) {
-++        styles.style &= static_cast<DWORD>(~WS_SYSMENU);
-++      } else if (params.remove_standard_frame) {
-+         styles.style &= static_cast<DWORD>(~(WS_MINIMIZEBOX | WS_MAXIMIZEBOX |
-+                                              WS_CAPTION | WS_SYSMENU));
-+       }
 +@@ -102,7 +111,7 @@ WindowStyles CalculateWindowStylesFromInitParams(
 +           native_widget_delegate->IsDialogBox() ? WS_EX_DLGMODALFRAME : 0;
 +
@@ -630,7 +613,7 @@ index 0000000..5db0bb5
 +   // Ignore system generated mouse messages while the pen is active over the
 +   // window client area.
 +   if (is_pen_active_in_client_area_) {
-+@@ -3853,6 +3883,140 @@ void HWNDMessageHandler::UpdateDwmFrame() {
++@@ -3853,6 +3883,141 @@ void HWNDMessageHandler::UpdateDwmFrame() {
 +   }
 + }
 +
@@ -656,7 +639,8 @@ index 0000000..5db0bb5
 ++    return false;
 ++  }
 ++
-++  if (message == WM_NCLBUTTONDOWN && IsHitTestOnResizeHandle(w_param) &&
+++  if (message == WM_NCLBUTTONDOWN &&
+++      IsHitTestOnResizeHandle(static_cast<LRESULT>(w_param)) &&
 ++      delegate_->CanResize() && !IsMaximized() && !IsMinimized()) {
 ++    POINT cursor;
 ++    RECT bounds;
@@ -808,6 +792,29 @@ index 0000000..5db0bb5
 +
 +   // True if the window uses rounded corners. This uses DWMWCP_ROUND style on
 +   // Windows 11. Not effective on Windows 10.
+diff --git a/patch/patches/views_widget.patch b/patch/patches/views_widget.patch
+--- a/patch/patches/views_widget.patch
++++ b/patch/patches/views_widget.patch
+@@ -699,8 +699,17 @@
+ --- ui/views/widget/widget_hwnd_utils.cc
+ +++ ui/views/widget/widget_hwnd_utils.cc
+-@@ -81,7 +81,8 @@ WindowStyles CalculateWindowStylesFromInitParams(
++@@ -81,7 +81,16 @@ WindowStyles CalculateWindowStylesFromInitParams(
+          styles.style &= static_cast<DWORD>(~(WS_THICKFRAME | WS_MAXIMIZEBOX));
+        }
+-       if (params.remove_standard_frame) {
++-      if (params.remove_standard_frame) {
+++      styles.translucent_window_snap =
+++          params.allow_translucent_window_snap && is_translucent &&
+++          params.remove_standard_frame && !params.child &&
+++          !native_widget_delegate->IsDialogBox() &&
+++          (styles.style & WS_THICKFRAME) &&
+++          (styles.ex_style & WS_EX_NOREDIRECTIONBITMAP);
+++      if (styles.translucent_window_snap) {
+++        styles.style &= static_cast<DWORD>(~WS_SYSMENU);
+++      } else if (params.remove_standard_frame) {
+ -        styles.style &= static_cast<DWORD>(~(WS_MINIMIZEBOX | WS_MAXIMIZEBOX));
+ +        styles.style &= static_cast<DWORD>(~(WS_MINIMIZEBOX | WS_MAXIMIZEBOX |
 diff --git a/tests/ceftests/api_version_unittest.cc b/tests/ceftests/api_version_unittest.cc
 index 2b11cf3..20d7618 100644
 --- a/tests/ceftests/api_version_unittest.cc

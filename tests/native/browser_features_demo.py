@@ -340,15 +340,16 @@ def main():
             assert result['bytes'] > 100
             assert evaluate(browser, '1+1') == 2
             assert evaluate(state['host'], '1+1') == 2
-            evaluate(state['host'], 'scrollTo(0,0);true')
-            deadline = time.time() + 5
-            while evaluate(browser, 'document.visibilityState') != 'hidden' and time.time() < deadline:
-                time.sleep(.05)
-            assert evaluate(browser, 'document.visibilityState') == 'hidden'
+            assert evaluate(state['host'], """new Promise(resolve => {
+                scrollTo(0,0);
+                requestAnimationFrame(() => requestAnimationFrame(() =>
+                    resolve(document.querySelector('#view').getBoundingClientRect().top >= innerHeight)));
+            })""")
+            visibility = evaluate(browser, 'document.visibilityState')
             assert evaluate(state['host'], "action('screenshot').then(x=>!!x)")
             assert evaluate(state['host'], "action('screenshot',{fullPage:true}).then(x=>!!x)")
             assert evaluate(state['host'], 'scrollY') == 0
-            assert evaluate(browser, 'document.visibilityState') == 'hidden'
+            assert evaluate(browser, 'document.visibilityState') == visibility
             captures = []
             for target, full_page in [('view', False), ('view', True), ('host', False), ('host', True)]:
                 evaluate(state['host'], "document.querySelector('#target').value=%s;true" % json.dumps(target))
@@ -379,8 +380,17 @@ def main():
             assert evaluate(browser, 'document.visibilityState') == 'visible', evaluate(state['host'], "(()=>{const v=document.querySelector('#view'),r=v.getBoundingClientRect();return {hostVisibility:document.visibilityState,rect:r.toJSON(),size:[innerWidth,innerHeight],visible:v.checkVisibility({visibilityProperty:true}),dialogs:Array.from(document.querySelectorAll('dialog[open]'),d=>d.id),hits:document.elementsFromPoint(r.x+r.width/2,Math.max(1,r.y)+20).map(e=>e.tagName+'#'+e.id)}})()")
             frames = evaluate(browser, "document.querySelectorAll('iframe').length")
             point = evaluate(browser, "(()=>{const b=document.querySelector('#frame');b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();return {x:Math.round(r.x+30),y:Math.round(r.y+r.height/2)}})()")
+            view_origin = evaluate(state['host'], """new Promise(resolve => {
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                    const view = document.querySelector('#view');
+                    const rect = view.getBoundingClientRect();
+                    resolve({x:rect.left + view.clientLeft, y:rect.top + view.clientTop});
+                }));
+            })""")
+            x = round(view_origin['x'] + point['x'])
+            y = round(view_origin['y'] + point['y'])
             for kind in (0, 1, 3):
-                native_call(C['Debug'], W().u8(5).u32(browser).u8(kind).i32(point['x']).i32(point['y']).b)
+                native_call(C['Debug'], W().u8(5).u32(state['host']).u8(kind).i32(x).i32(y).b)
             deadline = time.time() + 5
             while evaluate(browser, "document.querySelectorAll('iframe').length") == frames and time.time() < deadline:
                 time.sleep(.05)

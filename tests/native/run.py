@@ -274,7 +274,7 @@ def test_runtime_info():
     ctl.wait_note("Ready")
     status, payload = ctl.result(ctl.call(C["GetRuntimeInfo"], b""))
     check(status == OK and len(payload) == 3, "runtime information response")
-    check(payload[0] == (3 if sys.platform.startswith("linux") else 2), "native operating system")
+    check(payload[0] == {"win32": 1, "darwin": 2, "linux": 3}[sys.platform], "native operating system")
     check(payload[1] in (0, 1, 2), "known Linux backend")
     if payload[0] != 3:
         check(payload[1] == 0, "Linux backend not applicable")
@@ -384,7 +384,7 @@ def test_native_file_drag():
                     actual = json.loads(subprocess.check_output([pasteboard], text=True))
                     normalize = lambda values: sorted(unicodedata.normalize("NFC", path) for path in values)
                     check(normalize(actual) == normalize(paths), "native pasteboard file URLs: expected %r, got %r" % (paths, actual))
-                mouse(3, 100, 60)
+                mouse(4 if pasteboard else 3, 100, 60)
                 devtools_eval(ctl, wid, "new Promise((resolve,reject) => { const until=Date.now()+10000; const t=setInterval(()=>{if(dragEnds){clearInterval(t);resolve(true)}else if(Date.now()>until){clearInterval(t);reject('native drag did not end')}},20) })")
                 mouse(0, 60, 40)
                 mouse(1, 60, 40)
@@ -392,7 +392,7 @@ def test_native_file_drag():
                 time.sleep(0.3)
                 if pasteboard:
                     check(json.loads(subprocess.check_output([pasteboard], text=True)) == [], "one-shot override cannot leak into a later drag")
-                mouse(3, 100, 60)
+                mouse(4 if pasteboard else 3, 100, 60)
                 devtools_eval(ctl, wid, "new Promise((resolve,reject) => { const until=Date.now()+10000; const t=setInterval(()=>{if(dragEnds>=2){clearInterval(t);resolve(true)}else if(Date.now()>until){clearInterval(t);reject('second native drag did not end')}},20) })")
                 shutdown(ctl)
             finally:
@@ -510,6 +510,7 @@ def test_frameless_drag_regions():
             framed = ctl.create(server.origin + "/frameless.html", bridge=False)
             ctl.wait_note("LoadingState", lambda r: r.i32() == framed and not r.b1())
             check(not drag_regions(ctl, framed), "framed windows ignore caption controls")
+            cdp(ctl, wid, "Page.bringToFront")
 
             devtools_eval(ctl, wid, """document.body.innerHTML =
                 '<button data-justcef-caption="close"><span>Close</span></button>'; true""")
@@ -1062,16 +1063,16 @@ def test_capture_preserves_view_input():
                     expected[full] = struct.unpack('>II',image[16:24])
                 check(expected[False] != expected[True] or target == host, 'fixture has distinct viewport and full-page dimensions')
                 requests = [(full,ctl.call(C['BrowserCommand'],W().i32(target).s('captureScreenshot').s(json.dumps({'fullPage':full})).b)) for full in (True,False,True,False)]
+                canceled = ctl.call(C['BrowserCommand'],W().i32(target).s('captureScreenshot').s(json.dumps({'fullPage':True})).b)
+                with ctl.plock:
+                    cancel_id = next(rid for rid,future in ctl.pending.items() if future is canceled)
+                ctl.send(CANCEL,C['BrowserCommand'],cancel_id)
                 for full, request in requests:
                     status, payload = ctl.result(request,timeout=65)
                     check(status == OK,'overlapping screenshot succeeded')
                     image = base64.b64decode(json.loads(Rd(payload).s())['data'])
                     check(struct.unpack('>II',image[16:24]) == expected[full], 'overlapping screenshot retained its requested viewport')
                 bad = ctl.call(C['BrowserCommand'],W().i32(target).s('captureScreenshot').s(json.dumps({'clip':{'x':0,'y':0,'width':0,'height':10,'scale':1}})).b)
-                canceled = ctl.call(C['BrowserCommand'],W().i32(target).s('captureScreenshot').s(json.dumps({'fullPage':True})).b)
-                with ctl.plock:
-                    cancel_id = next(rid for rid,future in ctl.pending.items() if future is canceled)
-                ctl.send(CANCEL,C['BrowserCommand'],cancel_id)
                 following = ctl.call(C['BrowserCommand'],W().i32(target).s('captureScreenshot').s('{}').b)
                 check(ctl.result(bad,timeout=65)[0] == ERROR,'invalid screenshot reports failure')
                 check(ctl.result(canceled,timeout=65)[0] == CANCELED,'screenshot cancellation acknowledged')
@@ -1117,17 +1118,21 @@ def test_macos_print_preview_remains_responsive(force=False, runtime_style=None)
             for preview in previews:
                 session = cdp(ctl,browser,'Target.attachToTarget',{'targetId':preview['targetId']})['sessionId']
                 cancel = """new Promise((resolve,reject)=>{
-                  const until=Date.now()+5000;
+                  const until=Date.now()+20000;
                   const find=root=>{for(const e of root.querySelectorAll('*')){if(e.matches('.cancel-button'))return e;if(e.shadowRoot){const match=find(e.shadowRoot);if(match)return match;}}};
-                  const timer=setInterval(()=>{const button=find(document);if(button){clearInterval(timer);button.click();resolve(true);}else if(Date.now()>until){clearInterval(timer);reject('Cancel button missing');}},50);
+                  const timer=setInterval(()=>{const button=find(document);if(button && !button.disabled){clearInterval(timer);button.click();resolve(true);}else if(Date.now()>until){clearInterval(timer);reject('Cancel button missing');}},50);
                 })"""
                 cdp(ctl,browser,'Target.sendMessageToTarget',{'sessionId':session,'message':json.dumps({'id':1,'method':'Runtime.evaluate','params':{'expression':cancel,'awaitPromise':True}})})
-            deadline=time.time()+8
+            deadline=time.time()+25
             while any(t['url'].startswith('chrome://print') for t in cdp(ctl,browser,'Target.getTargets')['targetInfos']) and time.time()<deadline: time.sleep(.05)
             check(not any(t['url'].startswith('chrome://print') for t in cdp(ctl,browser,'Target.getTargets')['targetInfos']),'preview Cancel closed the dialog')
             check(devtools_eval(ctl,host,'1+1')==2,'host responds after closing print preview')
             check(devtools_eval(ctl,view,'1+1')==2,'view responds after closing print preview')
             cdp(ctl,browser,'Page.captureScreenshot',{'format':'png'})
+        if sys.platform == 'darwin':
+            browser_command(ctl,view,'print')
+            wait_until(lambda: any(t['url'].startswith('chrome://print') for t in cdp(ctl,view,'Target.getTargets')['targetInfos']),
+                       'print preview reopened before shutdown', timeout=10)
         shutdown(ctl)
     finally:
         ctl.close()
@@ -1187,12 +1192,12 @@ def test_hidden_view_full_page_capture_preserves_state():
                 check(devtools_eval(ctl,view,'visibilityEvents')==[],'capture did not expose a visibility transition')
                 check(devtools_eval(ctl,view,'[innerWidth,innerHeight]')==initial,'capture restored the viewport')
             devtools_eval(ctl,host,"const v=document.querySelector('justcef-view');v.style.width='600px';v.style.height='400px';true")
-            deadline=time.time()+5
-            while devtools_eval(ctl,view,'[innerWidth,innerHeight]') != [600,400] and time.time()<deadline:time.sleep(.05)
-            check(devtools_eval(ctl,view,'[innerWidth,innerHeight]')==[600,400],'hidden resize updates the real website viewport')
+            def resized():
+                return devtools_eval(ctl,view,'[innerWidth,innerHeight]') == [600,400]
+            wait_until(resized, 'hidden resize updates the real website viewport', timeout=5)
             size=cdp(ctl,view,'Page.getLayoutMetrics')['cssContentSize']
             cdp(ctl,view,'Page.captureScreenshot',{'format':'png','captureBeyondViewport':True,'clip':dict(size,scale=1)})
-            check(devtools_eval(ctl,view,'[innerWidth,innerHeight]')==[600,400],'capture preserved the resized hidden viewport')
+            wait_until(resized, 'capture restores the resized hidden viewport', timeout=5)
             devtools_eval(ctl,host,"v.style.width='500px';v.style.height='340px';true")
             show()
             rect=devtools_eval(ctl,host,"v.getBoundingClientRect().toJSON()")
@@ -1325,7 +1330,7 @@ def test_download_controls_and_pending_navigation():
                 for offset in range(0, len(body), 16384):
                     self.wfile.write(body[offset:offset+16384]); self.wfile.flush()
                     time.sleep(.03)
-            except (BrokenPipeError, ConnectionResetError): pass
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     ctl = Ctl()

@@ -1,0 +1,28 @@
+diff --git a/libcef/browser/alloy/dialogs/alloy_web_contents_dialog_helper.cc b/libcef/browser/alloy/dialogs/alloy_web_contents_dialog_helper.cc
+index 2229ccc9a..aad5b374f 100644
+--- a/libcef/browser/alloy/dialogs/alloy_web_contents_dialog_helper.cc
++++ b/libcef/browser/alloy/dialogs/alloy_web_contents_dialog_helper.cc
+@@ -19,6 +19,12 @@ AlloyWebContentsDialogHelper::AlloyWebContentsDialogHelper(
+       ->SetDelegate(this);
+ }
+
++AlloyWebContentsDialogHelper::~AlloyWebContentsDialogHelper() {
++  for (auto& observer : observer_list_) {
++    observer.OnHostDestroying();
++  }
++}
++
+ base::RepeatingClosure
+ AlloyWebContentsDialogHelper::GetBoundsChangedCallback() {
+   return base::BindRepeating(&AlloyWebContentsDialogHelper::OnBoundsChanged,
+diff --git a/libcef/browser/alloy/dialogs/alloy_web_contents_dialog_helper.h b/libcef/browser/alloy/dialogs/alloy_web_contents_dialog_helper.h
+index a0ec6cb3b..1df3bbfe0 100644
+--- a/libcef/browser/alloy/dialogs/alloy_web_contents_dialog_helper.h
++++ b/libcef/browser/alloy/dialogs/alloy_web_contents_dialog_helper.h
+@@ -22,5 +22,6 @@ class AlloyWebContentsDialogHelper
+  public:
+   AlloyWebContentsDialogHelper(content::WebContents* web_contents,
+                                CefBrowserPlatformDelegate* browser_delegate);
++  ~AlloyWebContentsDialogHelper() override;
+
+   base::RepeatingClosure GetBoundsChangedCallback();

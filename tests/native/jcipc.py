@@ -98,15 +98,35 @@ class Ctl:
     def __init__(self, extra=None):
         c2n_r, c2n_w = os.pipe()
         n2c_r, n2c_w = os.pipe()
-        args = [NATIVE, "--change-stack-guard-on-fork=disable", "--parent-to-child", str(c2n_r), "--child-to-parent", str(n2c_w), "--no-sandbox", "--enable-ipc-debug"] + shlex.split(os.environ.get("JUSTCEF_NATIVE_ARGS", "")) + (extra or [])
+        handles = (c2n_r, n2c_w)
+        if os.name == 'nt':
+            import msvcrt
+            handles = tuple(msvcrt.get_osfhandle(fd) for fd in handles)
+            startup = subprocess.STARTUPINFO()
+            startup.lpAttributeList = {"handle_list": list(handles)}
+            options = {"startupinfo": startup}
+        else:
+            options = {"pass_fds": handles}
+        args = [NATIVE, "--change-stack-guard-on-fork=disable", "--parent-to-child", str(handles[0]), "--child-to-parent", str(handles[1]), "--no-sandbox", "--enable-ipc-debug"] + shlex.split(os.environ.get("JUSTCEF_NATIVE_ARGS", "")) + (extra or [])
         os.makedirs(LOG_DIR, exist_ok=True)
         with _reg:
             _seq[0] += 1
             self.log_path = os.path.join(LOG_DIR, "justcef-native-%s-%d-%d.log" % (SCENARIO, os.getpid(), _seq[0]))
             LOGS.append(self.log_path)
         self.log = open(self.log_path, "w")
-        self.proc = subprocess.Popen(args, pass_fds=(c2n_r, n2c_w), stdout=self.log, stderr=self.log)
-        os.close(c2n_r); os.close(n2c_w)
+        try:
+            if os.name == 'nt':
+                for handle in handles:
+                    os.set_handle_inheritable(handle, True)
+            self.proc = subprocess.Popen(args, stdout=self.log, stderr=self.log, **options)
+        except Exception:
+            self.log.close()
+            os.close(c2n_w)
+            os.close(n2c_r)
+            raise
+        finally:
+            os.close(c2n_r)
+            os.close(n2c_w)
         self.wf = os.fdopen(c2n_w, "wb", buffering=0)
         self.rf = os.fdopen(n2c_r, "rb", buffering=0)
         self.wlock = threading.Lock()
@@ -130,7 +150,13 @@ class Ctl:
 
     def send(self, typ, op, rid, body=b""):
         with self.wlock:
-            self.wf.write(packet(typ, op, rid, body))
+            if typ == RESP and self.closed.is_set():
+                return
+            try:
+                self.wf.write(packet(typ, op, rid, body))
+            except OSError:
+                if typ != RESP or not self.closed.wait(1):
+                    raise
 
     def call(self, op, body=b"", timeout=30):
         with self.plock:
@@ -273,6 +299,7 @@ class Ctl:
                     self.proc.wait(10)
                 except subprocess.TimeoutExpired:
                     pass
+        self.closed.set()
         for f in (self.wf, self.rf, self.log):
             try:
                 f.close()

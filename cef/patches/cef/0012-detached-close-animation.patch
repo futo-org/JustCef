@@ -1,0 +1,32 @@
+diff --git a/patch/patch.cfg b/patch/patch.cfg
+--- a/patch/patch.cfg
++++ b/patch/patch.cfg
+@@ -56,3 +56,6 @@
+     'name': 'component_build',
+   },
++  {
++    'name': 'justcef_close_animation',
++  },
+   {
+diff --git a/patch/patches/justcef_close_animation.patch b/patch/patches/justcef_close_animation.patch
+new file mode 100644
+--- /dev/null
++++ b/patch/patches/justcef_close_animation.patch
+@@ -0,0 +1,17 @@
++diff --git chrome/browser/ui/views/frame/contents_web_view.cc chrome/browser/ui/views/frame/contents_web_view.cc
++--- chrome/browser/ui/views/frame/contents_web_view.cc
+++++ chrome/browser/ui/views/frame/contents_web_view.cc
++@@ -289,6 +289,12 @@
++-  cloned_layer_tree_ = wm::RecreateLayers(web_contents()->GetNativeView());
+++  auto* native_view = web_contents()->GetNativeView();
+++  if (!native_view || !native_view->layer() || !layer() ||
+++      !layer()->GetCompositor() ||
+++      native_view->layer()->GetCompositor() != layer()->GetCompositor()) {
+++    return;
+++  }
+++  cloned_layer_tree_ = wm::RecreateLayers(native_view);
++ #endif
++   if (!cloned_layer_tree_ || !cloned_layer_tree_->root()) {
++     cloned_layer_tree_.reset();
++     return;
++   }
