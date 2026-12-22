@@ -62,7 +62,7 @@ endif()
 
 # Set properties common to all example targets.
 macro(SET_DOTCEF_PROPERTIES target)
-  target_compile_definitions(${target} PRIVATE JUSTCEF_NATIVE_VERSION=24)
+  target_compile_definitions(${target} PRIVATE JUSTCEF_NATIVE_VERSION=25)
   # Output all binaries to the configuration-specific build directory.
   set_target_properties(${target} PROPERTIES
                         ARCHIVE_OUTPUT_DIRECTORY "${CEF_TARGET_OUT_DIR}"
